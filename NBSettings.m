@@ -55,7 +55,7 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
             @"contentPadY": @9.0,
             @"btnEnabled": @NO,
             @"stockMove": @YES,
-            @"stockSize": @50.0,
+            @"stockSize": @60.0,
             @"stockSide": @20.0,
             @"stockBottom": @24.0,
             @"btnSize": @54.0,

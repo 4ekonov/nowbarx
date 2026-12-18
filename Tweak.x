@@ -379,14 +379,15 @@ static void NBPlaceStockButtons(UIView *q) {
     CGFloat cy = wb.size.height - st.stockBottom - S / 2;
     CGPoint pl = [q convertPoint:CGPointMake(st.stockSide + S / 2, cy) fromView:w];
     CGPoint pr = [q convertPoint:CGPointMake(wb.size.width - st.stockSide - S / 2, cy) fromView:w];
+    // Resize the real frame instead of scaling with a transform: a transform left the button's icon blank.
     for (NSArray *pair in @[@[L, [NSValue valueWithCGPoint:pl]], @[R, [NSValue valueWithCGPoint:pr]]]) {
         UIView *v = pair[0];
-        CGFloat bw = v.bounds.size.width;
+        v.bounds = CGRectMake(0, 0, S, S);
         v.center = [pair[1] CGPointValue];
-        if (bw > 1) {
-            CGFloat k = S / bw;
-            v.transform = CGAffineTransformMakeScale(k, k);
-        }
+        v.layer.cornerRadius = S / 2;
+        [v setNeedsLayout];
+        [v layoutIfNeeded];
+        for (UIView *sub in v.subviews) sub.hidden = NO;
     }
 }
 
