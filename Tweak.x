@@ -7,6 +7,9 @@
 @interface CSCoverSheetViewController : UIViewController
 @end
 
+@interface CSQuickActionsView : UIView
+@end
+
 static NBBarView *gBar;
 static __weak UIView *gHost;
 static NSHashTable<UIView *> *gHiddenMedia;
