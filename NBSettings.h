@@ -53,6 +53,11 @@ extern NSString *const NBSettingsChangedNotification;
 @property (nonatomic, readonly, copy) NSString *btnRightAction;
 @property (nonatomic, readonly, copy) NSString *btnLeftApp;    // bundle id for the "custom app" action
 @property (nonatomic, readonly, copy) NSString *btnRightApp;
+// the stock flashlight / camera buttons of the lock screen (iOS 16+), moved toward the corners
+@property (nonatomic, readonly) BOOL stockMove;
+@property (nonatomic, readonly) CGFloat stockSize;     // button diameter, pt
+@property (nonatomic, readonly) CGFloat stockSide;     // distance from the screen's left / right edge
+@property (nonatomic, readonly) CGFloat stockBottom;   // distance from the screen's bottom edge
 @property (nonatomic, readonly) CGFloat alarmWindow; // minutes before the alarm
 + (instancetype)shared;
 @end

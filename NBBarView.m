@@ -963,10 +963,22 @@ static UIColor *NBAccent(void) {
 // and the side buttons slide out to the sides. They come back when the screen is clear again.
 - (void)checkSuppressed { [self checkSuppressedAnimated:YES]; }
 
-- (void)linkFired:(CADisplayLink *)link { [self checkSuppressedAnimated:YES]; }
+// The cover sheet is also pulled down over the home screen and apps (notification curtain). The bar belongs
+// to the real lock screen only: out of it, it is gone at once, in any orientation.
+- (BOOL)gateLocked {
+    BOOL locked = self.lockedProbe ? self.lockedProbe() : YES;
+    if (self.hidden == locked) self.hidden = !locked;
+    return locked;
+}
+
+- (void)linkFired:(CADisplayLink *)link {
+    if (![self gateLocked]) return;
+    [self checkSuppressedAnimated:YES];
+}
 
 - (void)checkSuppressedAnimated:(BOOL)animated {
     NBSettings *st = [NBSettings shared];
+    if (![self gateLocked]) return;
     BOOL want = st.enabled && st.hideOnPasscode && self.suppressProbe && self.suppressProbe();
     CFTimeInterval now = CACurrentMediaTime();
     if (!want && _suppressed) {
@@ -1050,8 +1062,8 @@ static UIColor *NBAccent(void) {
         [_suppressLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
         [self layoutLockButtonsAnimated:NO];
         _clearSince = 0;
-        _quietUntil = CACurrentMediaTime() + 1.5;
-        [self checkSuppressedAnimated:NO];
+        _quietUntil = CACurrentMediaTime() + 4.0;
+        if ([self gateLocked]) [self checkSuppressedAnimated:NO];
         [_btnL refreshState];
         [_btnR refreshState];
         [self itemsChanged];

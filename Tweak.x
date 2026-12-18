@@ -14,6 +14,15 @@ static NSHashTable<UIView *> *gHiddenHint;
 static int gDumpCount;
 
 static BOOL NBShouldHideBar(void);
+
+static BOOL NBIsLocked(void) {
+    Class c = NSClassFromString(@"SBLockScreenManager");
+    SEL sh = NSSelectorFromString(@"sharedInstance"), s = NSSelectorFromString(@"isUILocked");
+    if (!c || ![(id)c respondsToSelector:sh]) return YES;
+    id m = ((id (*)(id, SEL))objc_msgSend)((id)c, sh);
+    if (!m || ![m respondsToSelector:s]) return YES;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(m, s);
+}
 static void NBUpdateStock(void);
 
 static void NBEnsureBar(UIViewController *vc) {
@@ -23,6 +32,7 @@ static void NBEnsureBar(UIViewController *vc) {
     if (!gBar) {
         gBar = [[NBBarView alloc] initWithFrame:host.bounds];
         gBar.suppressProbe = ^BOOL{ return NBShouldHideBar(); };
+        gBar.lockedProbe = ^BOOL{ return NBIsLocked(); };
         gBar.tickHook = ^{ NBUpdateStock(); };   // the system brings hidden views back from time to time
     }
     if (gBar.superview != host) {
@@ -242,12 +252,8 @@ static BOOL NBShouldHideBar(void) {
     BOOL learning = now < gBaselineUntil;
 
     NSString *reason = nil;
-    // the notification curtain / any slide of the whole lock screen: it is not sitting at its home position
-    CALayer *pl = host.layer.presentationLayer ?: host.layer;
-    CGPoint o = [pl convertPoint:CGPointZero toLayer:host.window.layer];
-    if (!learning && (fabs(o.x) > 4 || fabs(o.y) > 4)) reason = [NSString stringWithFormat:@"moved %.0f,%.0f", o.x, o.y];
-    else if (!learning && NBEffectiveAlpha(host) < 0.5) reason = @"faded";
-    else if (NBKeyboardOnScreen()) reason = @"keyboard";
+    // notifications no longer hide the bar (on iOS 16+ they never reach it)
+    if (NBKeyboardOnScreen()) reason = @"keyboard";
     else if (gPasscodeCached) reason = @"passcode";
 
     if (!reason) {
@@ -260,27 +266,6 @@ static BOOL NBShouldHideBar(void) {
             }
         }
     }
-    if (!reason) {
-        for (UIScrollView *sv in gNotifScrolls.allObjects) {
-            CGPoint base = NBBaseFor(sv, learning);
-            if (learning) continue;
-            if (sv.window && NBEffectiveAlpha(sv) > 0.3 && fabs(sv.contentOffset.y - base.y) > 30) {
-                reason = [NSString stringWithFormat:@"notifications:%@ off=%.0f base=%.0f", NSStringFromClass([sv class]), sv.contentOffset.y, base.y];
-                break;
-            }
-        }
-    }
-
-    if (!reason && !learning && gBar) {
-        // notification cards pushed up over the capsule (swipe up on the lock screen)
-        CGRect cap = CGRectInset([gBar capsuleFrame], -6, -6);
-        for (UIView *c in gNotifCells.allObjects) {
-            if (!c.window || NBEffectiveAlpha(c) < 0.3) continue;
-            CGRect r = [host convertRect:c.bounds fromView:c];
-            if (CGRectIntersectsRect(r, cap)) { reason = [NSString stringWithFormat:@"cells:%@", NSStringFromClass([c class])]; break; }
-        }
-    }
-
 #ifdef NB_DEBUG
     static NSString *lastKind;
     static int writes;
@@ -363,6 +348,55 @@ static void NBDumpScrolls(UIView *v, int depth, NSMutableString *out) {
 
 %end
 
+#pragma mark - Stock flashlight / camera buttons
+
+static __weak UIView *gQuick;
+
+// The system keeps them at the bottom, a bit in from the sides. Move them toward the corners (like on Android).
+static void NBPlaceStockButtons(UIView *q) {
+    NBSettings *st = [NBSettings shared];
+    UIWindow *w = q.window;
+    if (!w) return;
+    NSMutableArray<UIView *> *btns = [NSMutableArray array];
+    for (UIView *v in q.subviews) {
+        if (v.hidden) continue;
+        NSString *n = NSStringFromClass([v class]);
+        if ([v isKindOfClass:[UIControl class]] || [n containsString:@"Button"]) [btns addObject:v];
+    }
+    if (btns.count < 2) return;
+    [btns sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        return a.center.x < b.center.x ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    UIView *L = btns.firstObject, *R = btns.lastObject;
+    L.transform = CGAffineTransformIdentity;
+    R.transform = CGAffineTransformIdentity;
+    if (!st.stockMove) return;
+    CGFloat S = st.stockSize;
+    CGRect wb = w.bounds;
+    CGFloat cy = wb.size.height - st.stockBottom - S / 2;
+    CGPoint pl = [q convertPoint:CGPointMake(st.stockSide + S / 2, cy) fromView:w];
+    CGPoint pr = [q convertPoint:CGPointMake(wb.size.width - st.stockSide - S / 2, cy) fromView:w];
+    for (NSArray *pair in @[@[L, [NSValue valueWithCGPoint:pl]], @[R, [NSValue valueWithCGPoint:pr]]]) {
+        UIView *v = pair[0];
+        CGFloat bw = v.bounds.size.width;
+        v.center = [pair[1] CGPointValue];
+        if (bw > 1) {
+            CGFloat k = S / bw;
+            v.transform = CGAffineTransformMakeScale(k, k);
+        }
+    }
+}
+
+%hook CSQuickActionsView
+
+- (void)layoutSubviews {
+    %orig;
+    gQuick = self;
+    NBPlaceStockButtons(self);
+}
+
+%end
+
 %ctor {
     @autoreleasepool {
         gHiddenMedia = [NSHashTable weakObjectsHashTable];
@@ -384,6 +418,7 @@ static void NBDumpScrolls(UIView *v, int depth, NSMutableString *out) {
             }];
             [nc addObserverForName:NBSettingsChangedNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
                 NBUpdateStock();
+                [gQuick setNeedsLayout];
             }];
         });
     }

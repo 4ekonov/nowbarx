@@ -53,7 +53,11 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
             @"btnOpacity": @18.0,
             @"contentPadX": @16.0,
             @"contentPadY": @9.0,
-            @"btnEnabled": @YES,
+            @"btnEnabled": @NO,
+            @"stockMove": @YES,
+            @"stockSize": @50.0,
+            @"stockSide": @20.0,
+            @"stockBottom": @24.0,
             @"btnSize": @54.0,
             @"btnGap": @22.0,
             @"btnLeftAction": @"flashlight",
@@ -66,14 +70,14 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
             @"hideUnlockHint": @YES,
             @"haptics": @YES,
             @"useBlur": @YES,
-            @"artTint": @YES,
+            @"artTint": @NO,
             @"demoMode": @NO,
             @"hideOnPasscode": @YES,
             @"bottomOffset": @120.0,
             @"xOffset": @0.0,
             @"capsuleWidth": @235.0,
             @"capsuleHeight": @58.0,
-            @"bgOpacity": @0.4,
+            @"bgOpacity": @0.85,
             @"alarmWindow": @15.0,
         }];
         [self reload];
@@ -111,6 +115,10 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
     _contentPadX = MAX(0.0, MIN(80.0, [_defaults doubleForKey:@"contentPadX"]));
     _contentPadY = MAX(0.0, MIN(40.0, [_defaults doubleForKey:@"contentPadY"]));
     _btnEnabled = [_defaults boolForKey:@"btnEnabled"];
+    _stockMove = [_defaults boolForKey:@"stockMove"];
+    _stockSize = MAX(24.0, [_defaults doubleForKey:@"stockSize"]);
+    _stockSide = MAX(0.0, [_defaults doubleForKey:@"stockSide"]);
+    _stockBottom = MAX(0.0, [_defaults doubleForKey:@"stockBottom"]);
     _btnSize = MAX(24.0, [_defaults doubleForKey:@"btnSize"]);
     _btnGap = MAX(0.0, [_defaults doubleForKey:@"btnGap"]);
     _btnLeftAction = [[_defaults stringForKey:@"btnLeftAction"] copy] ?: @"none";
