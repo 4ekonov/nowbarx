@@ -1,5 +1,8 @@
 #import <UIKit/UIKit.h>
 
+// The material of the system flashlight / camera buttons, copied once they are seen (nil until then).
+extern UIVisualEffect *NBStockEffect;
+
 @interface NBBarView : UIView
 - (void)setActive:(BOOL)active;
 // Asked regularly: return YES while the passcode screen is up, the bar then fades out.

@@ -49,8 +49,8 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
             @"cornerRadius": @100.0,
             @"animScale": @2.0,
             @"capsuleShade": @0.0,
-            @"btnShade": @100.0,
-            @"btnOpacity": @18.0,
+            @"btnShade": @0.0,
+            @"btnOpacity": @0.0,
             @"contentPadX": @16.0,
             @"contentPadY": @9.0,
             @"btnEnabled": @NO,
@@ -71,13 +71,14 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
             @"haptics": @YES,
             @"useBlur": @YES,
             @"artTint": @NO,
+            @"capsuleArcs": @YES,
             @"demoMode": @NO,
             @"hideOnPasscode": @YES,
             @"bottomOffset": @120.0,
             @"xOffset": @0.0,
             @"capsuleWidth": @235.0,
             @"capsuleHeight": @58.0,
-            @"bgOpacity": @0.85,
+            @"bgOpacity": @0.0,
             @"alarmWindow": @15.0,
         }];
         [self reload];
@@ -137,6 +138,7 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
     _haptics = [_defaults boolForKey:@"haptics"];
     _useBlur = [_defaults boolForKey:@"useBlur"];
     _artTint = [_defaults boolForKey:@"artTint"];
+    _capsuleArcs = [_defaults boolForKey:@"capsuleArcs"];
     _demoMode = [_defaults boolForKey:@"demoMode"];
     _hideOnPasscode = [_defaults boolForKey:@"hideOnPasscode"];
     _bottomOffset = MAX(0, [_defaults doubleForKey:@"bottomOffset"]);

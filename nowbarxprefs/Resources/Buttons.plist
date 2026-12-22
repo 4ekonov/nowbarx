@@ -184,7 +184,7 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>100.0</real>
+			<real>0.0</real>
 			<key>defaults</key>
 			<string>com.nowbarx.prefs</string>
 			<key>key</key>
@@ -210,7 +210,7 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>18.0</real>
+			<real>0.0</real>
 			<key>defaults</key>
 			<string>com.nowbarx.prefs</string>
 			<key>key</key>

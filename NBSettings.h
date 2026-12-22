@@ -15,6 +15,7 @@ extern NSString *const NBSettingsChangedNotification;
 @property (nonatomic, readonly) BOOL hideUnlockHint;
 @property (nonatomic, readonly) BOOL haptics;
 @property (nonatomic, readonly) BOOL useBlur;
+@property (nonatomic, readonly) BOOL capsuleArcs;   // "( )" marks beside the capsule
 @property (nonatomic, readonly) BOOL artTint;
 @property (nonatomic, readonly) BOOL demoMode;
 @property (nonatomic, readonly) BOOL hideOnPasscode; // hide the bar while the passcode screen is shown

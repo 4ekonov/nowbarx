@@ -10,6 +10,12 @@
 @interface CSQuickActionsView : UIView
 @end
 
+@interface CSMediaControlsViewController : UIViewController
+@end
+
+@interface MRUCoverSheetViewController : UIViewController
+@end
+
 static NBBarView *gBar;
 static __weak UIView *gHost;
 static NSHashTable<UIView *> *gHiddenMedia;
@@ -24,7 +30,13 @@ static BOOL NBIsLocked(void) {
     if (!c || ![(id)c respondsToSelector:sh]) return YES;
     id m = ((id (*)(id, SEL))objc_msgSend)((id)c, sh);
     if (!m || ![m respondsToSelector:s]) return YES;
-    return ((BOOL (*)(id, SEL))objc_msgSend)(m, s);
+    if (!((BOOL (*)(id, SEL))objc_msgSend)(m, s)) return NO;
+    UIView *h = gHost;
+    if (!h || !h.window || h.window.hidden) return NO;
+    for (UIView *x = h; x; x = x.superview) {
+        if (x.hidden || x.alpha < 0.01) return NO;
+    }
+    return YES;
 }
 static void NBUpdateStock(void);
 
@@ -51,7 +63,7 @@ static void NBEnsureBar(UIViewController *vc) {
 // The classes differ between iOS 15, 16 and 17, so they are found by name.
 static BOOL NBIsStockMedia(UIView *v) {
     NSString *n = NSStringFromClass([v class]);
-    return [n containsString:@"MediaControls"] || [n containsString:@"NowPlaying"] || [n hasPrefix:@"MRU"];
+    return [n containsString:@"MediaControl"] || [n containsString:@"NowPlaying"] || [n hasPrefix:@"MRU"];
 }
 
 static BOOL NBIsUnlockHint(UIView *v) {
@@ -61,6 +73,7 @@ static BOOL NBIsUnlockHint(UIView *v) {
 
 static void NBHideView(UIView *v, NSHashTable<UIView *> *set) {
     if (v.alpha != 0) v.alpha = 0;
+    v.hidden = YES;
     v.userInteractionEnabled = NO;
     [set addObject:v];
 }
@@ -124,6 +137,7 @@ static void NBScan(UIView *root, UIView *host, BOOL media, BOOL hint, int depth)
 static void NBRestore(NSHashTable<UIView *> *set) {
     for (UIView *v in set.allObjects) {
         v.alpha = 1;
+        v.hidden = NO;
         v.userInteractionEnabled = YES;
     }
     [set removeAllObjects];
@@ -238,6 +252,69 @@ static BOOL NBKeyboardOnScreen(void) {
     return NO;
 }
 
+// The lock screen editor / wallpaper switcher (long press on the lock screen) is shown over the cover sheet.
+static BOOL gEditorCached;
+static CFAbsoluteTime gEditorScan;
+
+static BOOL NBEditorName(NSString *n) {
+    BOOL poster = [n containsString:@"Poster"] || [n hasPrefix:@"PR"] || [n containsString:@"Wallpaper"] || [n containsString:@"LockScreen"];
+    if (!poster) return NO;
+    for (NSString *k in @[@"Switcher", @"Editing", @"Editor", @"Gallery", @"Customiz"]) {
+        if ([n containsString:k]) return YES;
+    }
+    return NO;
+}
+
+static BOOL NBFindEditor(UIView *v, UIView *root, int depth, NSMutableString *log) {
+    if (depth > 9) return NO;
+    NSString *n = NSStringFromClass([v class]);
+    if (log && depth <= 3) [log appendFormat:@"%*s%@\n", depth * 2, "", n];
+    if (v != gBar && NBEditorName(n) && NBCoverage(v, root) > 0.25) return YES;
+    for (UIView *s in v.subviews) {
+        if (s == gBar) continue;
+        if (NBFindEditor(s, root, depth + 1, log)) return YES;
+    }
+    return NO;
+}
+
+static BOOL NBEditorVisible(void) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - gEditorScan < 0.15) return gEditorCached;
+    gEditorScan = now;
+    BOOL found = NO;
+    NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if ([sc isKindOfClass:[UIWindowScene class]]) [wins addObjectsFromArray:((UIWindowScene *)sc).windows];
+    }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) if (![wins containsObject:w]) [wins addObject:w];
+#ifdef NB_DEBUG
+    static NSString *lastLog;
+    static int logWrites;
+    NSMutableString *log = [NSMutableString string];
+#else
+    NSMutableString *log = nil;
+#endif
+    for (UIWindow *w in wins) {
+        if (w.hidden || w.alpha < 0.05) continue;
+        NSString *wn = NSStringFromClass([w class]);
+#ifdef NB_DEBUG
+        [log appendFormat:@"WINDOW %@ level=%.0f vc=%@\n", wn, w.windowLevel, NSStringFromClass([w.rootViewController class])];
+#endif
+        if (NBEditorName(wn) || NBFindEditor(w, w, 0, log)) { found = YES; break; }
+    }
+#ifdef NB_DEBUG
+    if (![log isEqualToString:lastLog] && logWrites < 40) {
+        lastLog = [log copy];
+        logWrites++;
+        NSString *path = @"/var/mobile/Documents/NowBarX-windows.txt";
+        NSString *old = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        [[old stringByAppendingFormat:@"=== %@ editor=%d\n%@\n", [NSDate date], found, log] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+#endif
+    gEditorCached = found;
+    return found;
+}
+
 static BOOL NBShouldHideBar(void) {
     UIView *host = gHost;
     if (!host || !host.window) return NO;
@@ -258,6 +335,7 @@ static BOOL NBShouldHideBar(void) {
     // notifications no longer hide the bar (on iOS 16+ they never reach it)
     if (NBKeyboardOnScreen()) reason = @"keyboard";
     else if (gPasscodeCached) reason = @"passcode";
+    else if (NBEditorVisible()) reason = @"editor";
 
     if (!reason) {
         for (UIScrollView *sv in gPageScrolls.allObjects) {
@@ -371,6 +449,19 @@ static void NBPlaceStockButtons(UIView *q) {
         return a.center.x < b.center.x ? NSOrderedAscending : NSOrderedDescending;
     }];
     UIView *L = btns.firstObject, *R = btns.lastObject;
+    if (!NBStockEffect) {   // copy the buttons' own glass so the capsule matches it exactly
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:L];
+        for (int guard = 0; stack.count && guard < 60; guard++) {
+            UIView *x = stack.firstObject;
+            [stack removeObjectAtIndex:0];
+            if ([x isKindOfClass:[UIVisualEffectView class]] && ((UIVisualEffectView *)x).effect) {
+                NBStockEffect = ((UIVisualEffectView *)x).effect;
+                [[NSNotificationCenter defaultCenter] postNotificationName:NBSettingsChangedNotification object:nil];
+                break;
+            }
+            [stack addObjectsFromArray:x.subviews];
+        }
+    }
     L.transform = CGAffineTransformIdentity;
     R.transform = CGAffineTransformIdentity;
     if (!st.stockMove) return;
@@ -390,6 +481,24 @@ static void NBPlaceStockButtons(UIView *q) {
         for (UIView *sub in v.subviews) sub.hidden = NO;
     }
 }
+
+// iOS 16+: the player's view controllers hide their own view, so it never shows even for a frame.
+static void NBHidePlayerView(UIViewController *vc) {
+    NBSettings *st = [NBSettings shared];
+    if (!(st.enabled && st.hideStockPlayer && [[NBDataSource shared] hasMedia]) || !vc.isViewLoaded) return;
+    UIView *host = gHost ?: vc.view.window;
+    if (host) NBHideMediaWithBackground(vc.view, host);
+}
+
+%hook CSMediaControlsViewController
+- (void)viewDidLayoutSubviews { %orig; NBHidePlayerView(self); }
+- (void)viewWillAppear:(BOOL)a { %orig; NBHidePlayerView(self); }
+%end
+
+%hook MRUCoverSheetViewController
+- (void)viewDidLayoutSubviews { %orig; NBHidePlayerView(self); }
+- (void)viewWillAppear:(BOOL)a { %orig; NBHidePlayerView(self); }
+%end
 
 %hook CSQuickActionsView
 

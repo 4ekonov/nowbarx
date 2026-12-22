@@ -7,6 +7,8 @@
 #pragma mark - Helpers
 
 // All motion is slowed down by the "animation slowdown" setting (default x2).
+UIVisualEffect *NBStockEffect = nil;
+
 #define NBD(x) ((x) * [NBSettings shared].animScale)
 
 static NSString *NBFmt(NSTimeInterval s) {
@@ -263,6 +265,7 @@ static UIColor *NBAccent(void) {
     NBItem *_item;
     UIView *_host;
     UIVisualEffectView *_blur;
+    UIVisualEffect *_effectUsed;
     UIView *_collapsedBox;
     UIView *_expandedBox;
     CGSize _cs, _es;
@@ -313,8 +316,7 @@ static UIColor *NBAccent(void) {
         _blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _blur.clipsToBounds = YES;
         _blur.layer.cornerCurve = kCACornerCurveContinuous;
-        _blur.layer.borderWidth = 1.0;                       // ColorOS: thin light rim around the glass
-        _blur.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.24].CGColor;
+        _blur.layer.borderWidth = 0;                         // no rim: the same flat glass as the system buttons
         [_host addSubview:_blur];
 
         _collapsedBox = [UIView new];
@@ -410,8 +412,9 @@ static UIColor *NBAccent(void) {
 
 - (void)applyStyle {
     NBSettings *st = [NBSettings shared];
-    if (!_styleInit || _blurOn != st.useBlur) {
-        _blur.effect = st.useBlur ? [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark] : nil;
+    if (!_styleInit || _blurOn != st.useBlur || _effectUsed != NBStockEffect) {
+        _effectUsed = NBStockEffect;
+        _blur.effect = st.useBlur ? (NBStockEffect ?: [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]) : nil;
         _blurOn = st.useBlur;
         _styleInit = YES;
     }
@@ -745,11 +748,10 @@ static UIColor *NBAccent(void) {
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+        _blur = [[UIVisualEffectView alloc] initWithEffect:(NBStockEffect ?: [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark])];
         _blur.clipsToBounds = YES;
         _blur.layer.cornerCurve = kCACornerCurveContinuous;
-        _blur.layer.borderWidth = 1.0;
-        _blur.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.22].CGColor;
+        _blur.layer.borderWidth = 0;
         [self addSubview:_blur];
         _glyph = [UIImageView new];
         _glyph.contentMode = UIViewContentModeCenter;
@@ -882,6 +884,8 @@ static UIColor *NBAccent(void) {
     NSInteger _index;
     BOOL _isExpanded;
     BOOL _suppressed;
+    BOOL _active;               // the cover sheet is on screen
+    CADisplayLink *_gateLink;   // keeps the "only on the real lock screen" rule, whatever else happens
     CFTimeInterval _quietUntil;   // right after the screen turns on: no entrance animations
     CFTimeInterval _clearSince;
     CAShapeLayer *_arcL, *_arcR;   // the "(" ")" marks beside the capsule
@@ -966,7 +970,7 @@ static UIColor *NBAccent(void) {
 // The cover sheet is also pulled down over the home screen and apps (notification curtain). The bar belongs
 // to the real lock screen only: out of it, it is gone at once, in any orientation.
 - (BOOL)gateLocked {
-    BOOL locked = self.lockedProbe ? self.lockedProbe() : YES;
+    BOOL locked = _active && (self.lockedProbe ? self.lockedProbe() : YES);
     if (self.hidden == locked) self.hidden = !locked;
     return locked;
 }
@@ -1044,7 +1048,22 @@ static UIColor *NBAccent(void) {
 
 #pragma mark Lifecycle
 
+- (void)gateFired:(CADisplayLink *)l { [self gateLocked]; }
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [_gateLink invalidate];
+    _gateLink = nil;
+    if (self.window) {
+        _gateLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(gateFired:)];
+        [_gateLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    } else {
+        self.hidden = YES;
+    }
+}
+
 - (void)setActive:(BOOL)active {
+    _active = active;
     [[NBDataSource shared] setPolling:active];
     [_tick invalidate];
     _tick = nil;
@@ -1071,6 +1090,7 @@ static UIColor *NBAccent(void) {
         _isExpanded = NO;
         [self layoutLockButtonsAnimated:NO];
         [self layoutStackAnimated:NO];
+        self.hidden = YES;   // gone the moment the lock screen goes away
     }
 }
 
@@ -1127,7 +1147,7 @@ static UIColor *NBAccent(void) {
     // "(" and ")" marks in the gaps beside the capsule
     {
         CGFloat ah = F.size.height * 0.5, aw = 6;
-        CGFloat gx = MAX(aw + 2, MIN(gap, 40) / 2);
+        CGFloat gx = on ? MAX(aw + 2, MIN(gap, 40) / 2) : 12;
         UIBezierPath *pl = [UIBezierPath bezierPath];
         [pl moveToPoint:CGPointMake(aw, 0)];
         [pl addQuadCurveToPoint:CGPointMake(aw, ah) controlPoint:CGPointMake(-aw * 0.4, ah / 2)];
@@ -1140,9 +1160,9 @@ static UIColor *NBAccent(void) {
         _arcR.path = pr.CGPath;
         _arcL.frame = CGRectMake(F.origin.x - gx - aw / 2, cy - ah / 2, aw, ah);
         _arcR.frame = CGRectMake(CGRectGetMaxX(F) + gx - aw / 2, cy - ah / 2, aw, ah);
-        BOOL arcs = on && _items.count > 0 && !_isExpanded && (showL || showR);
-        _arcL.opacity = (arcs && showL) ? 1 : 0;
-        _arcR.opacity = (arcs && showR) ? 1 : 0;
+        BOOL arcs = st.enabled && st.capsuleArcs && _items.count > 0 && !_isExpanded;
+        _arcL.opacity = arcs ? 1 : 0;
+        _arcR.opacity = arcs ? 1 : 0;
         [CATransaction commit];
     }
 

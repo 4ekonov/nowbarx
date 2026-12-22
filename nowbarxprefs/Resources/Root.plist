@@ -208,7 +208,7 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>0.85</real>
+			<real>0.0</real>
 			<key>defaults</key>
 			<string>com.nowbarx.prefs</string>
 			<key>key</key>
@@ -216,7 +216,7 @@
 			<key>max</key>
 			<real>1.0</real>
 			<key>min</key>
-			<real>0.1</real>
+			<real>0.0</real>
 			<key>showValue</key>
 			<true/>
 		</dict>
@@ -265,6 +265,20 @@
 			<string>useBlur</string>
 			<key>label</key>
 			<string>Размытие под капсулой</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.nowbarx.prefs/reload</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.nowbarx.prefs</string>
+			<key>key</key>
+			<string>capsuleArcs</string>
+			<key>label</key>
+			<string>Скобки «( )» по бокам капсулы</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
