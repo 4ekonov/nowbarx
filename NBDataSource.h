@@ -37,6 +37,7 @@ extern NSString *const NBItemsChangedNotification;
 + (instancetype)shared;
 - (void)start;
 - (BOOL)hasMedia;
+- (NBItem *)mediaItem;
 - (void)setPolling:(BOOL)on;
 - (void)ambientChanged;   // called by NBAmbient when something it shows has changed
 - (void)mediaCommand:(int)command;

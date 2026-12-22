@@ -18,6 +18,7 @@
 
 static NBBarView *gBar;
 static __weak UIView *gHost;
+static __weak UIView *gQuick;   // the stock flashlight / camera buttons container
 static NSHashTable<UIView *> *gHiddenMedia;
 static NSHashTable<UIView *> *gHiddenHint;
 static int gDumpCount;
@@ -48,6 +49,7 @@ static void NBEnsureBar(UIViewController *vc) {
         gBar = [[NBBarView alloc] initWithFrame:host.bounds];
         gBar.suppressProbe = ^BOOL{ return NBShouldHideBar(); };
         gBar.lockedProbe = ^BOOL{ return NBIsLocked(); };
+        gBar.progressProbe = ^CGFloat{ return NBSlideProgress(); };
         gBar.tickHook = ^{ NBUpdateStock(); };   // the system brings hidden views back from time to time
     }
     if (gBar.superview != host) {
@@ -112,6 +114,30 @@ static BOOL NBIsHintText(NSString *t) {
     return NO;
 }
 
+// The player is also found by what it shows: a label with the current track's title or artist. Then the whole
+// panel around it (the highest ancestor that is still smaller than ~a third of the screen) is hidden.
+static BOOL NBMatchesTrack(UIView *v) {
+    NBItem *it = [[NBDataSource shared] mediaItem];
+    if (!it.title.length) return NO;
+    NSString *t = NBViewText(v);
+    if (!t.length || t.length > 160) return NO;
+    if ([t isEqualToString:it.title]) return YES;
+    if (it.subtitle.length > 2 && [t isEqualToString:it.subtitle]) return YES;
+    return it.title.length > 4 && t.length <= it.title.length + 12 && [t containsString:it.title];
+}
+
+static void NBHidePlayerAround(UIView *label, UIView *host) {
+    UIView *best = label;
+    int guard = 0;
+    for (UIView *a = label.superview; a && a != host && guard++ < 14; a = a.superview) {
+        NSString *n = NSStringFromClass([a class]);
+        if ([n containsString:@"Notification"] || [n containsString:@"CoverSheet"] || [n containsString:@"ScrollView"] || [n containsString:@"MainPage"]) break;
+        if (a.bounds.size.height > host.bounds.size.height * 0.35 || a.bounds.size.width > host.bounds.size.width * 1.02) break;
+        best = a;
+    }
+    NBHideView(best, gHiddenMedia);
+}
+
 static void NBScan(UIView *root, UIView *host, BOOL media, BOOL hint, int depth) {
     if (depth > 14) return;
     for (UIView *v in [root.subviews copy]) {
@@ -119,6 +145,10 @@ static void NBScan(UIView *root, UIView *host, BOOL media, BOOL hint, int depth)
         NSString *cn = NSStringFromClass([v class]);
         if (media && NBIsStockMedia(v)) {
             NBHideMediaWithBackground(v, host);
+            continue;
+        }
+        if (media && NBMatchesTrack(v)) {
+            NBHidePlayerAround(v, host);
             continue;
         }
         if (hint && NBIsUnlockHint(v)) {
@@ -315,6 +345,29 @@ static BOOL NBEditorVisible(void) {
     return found;
 }
 
+static BOOL gQuickSeenFull;   // the stock buttons were fully visible at some point of this lock session
+
+// 0...1: how far the lock screen has been pulled away from its resting state. Driven by the system itself
+// (the unlock swipe moves the cover sheet and fades the stock buttons), so the bar follows the finger.
+static CGFloat NBSlideProgress(void) {
+    UIView *host = gHost;
+    if (!host || !host.window) return 0;
+    if (CFAbsoluteTimeGetCurrent() < gBaselineUntil) return 0;   // the wake-up animation must not move the bar
+    CGFloat p = 0;
+    CALayer *pl = host.layer.presentationLayer ?: host.layer;
+    CGPoint o = [pl convertPoint:CGPointZero toLayer:host.window.layer];
+    if (o.y < -2) p = MAX(p, MIN(1, -o.y / 140.0));
+    CGFloat ha = NBEffectiveAlpha(host);
+    if (ha < 0.98) p = MAX(p, MIN(1, (1 - ha) / 0.8));
+    UIView *q = gQuick;
+    if (q && q.window) {
+        CGFloat qa = NBEffectiveAlpha(q);
+        if (qa >= 0.95) gQuickSeenFull = YES;
+        else if (gQuickSeenFull) p = MAX(p, MIN(1, (1 - qa) / 0.8));
+    }
+    return p;
+}
+
 static BOOL NBShouldHideBar(void) {
     UIView *host = gHost;
     if (!host || !host.window) return NO;
@@ -389,6 +442,7 @@ static void NBDumpScrolls(UIView *v, int depth, NSMutableString *out) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    gQuickSeenFull = NO;
     gKeyboardUp = NO;   // a keyboard that was up when the lock screen went away must not stick
     gBaselineUntil = CFAbsoluteTimeGetCurrent() + 1.2;   // learn the resting scroll positions
     NBEnsureBar(self);
@@ -431,7 +485,6 @@ static void NBDumpScrolls(UIView *v, int depth, NSMutableString *out) {
 
 #pragma mark - Stock flashlight / camera buttons
 
-static __weak UIView *gQuick;
 
 // The system keeps them at the bottom, a bit in from the sides. Move them toward the corners (like on Android).
 static void NBPlaceStockButtons(UIView *q) {

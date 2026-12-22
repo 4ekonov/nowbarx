@@ -885,6 +885,7 @@ static UIColor *NBAccent(void) {
     BOOL _isExpanded;
     BOOL _suppressed;
     BOOL _active;               // the cover sheet is on screen
+    CGFloat _slideP;            // current follow-the-finger slide, 0...1
     CADisplayLink *_gateLink;   // keeps the "only on the real lock screen" rule, whatever else happens
     CFTimeInterval _quietUntil;   // right after the screen turns on: no entrance animations
     CFTimeInterval _clearSince;
@@ -975,8 +976,22 @@ static UIColor *NBAccent(void) {
     return locked;
 }
 
+// The whole bar follows the lock screen gesture (unlock swipe, editor, pages): slid down by progress * distance.
+- (void)followProgress {
+    CGFloat target = self.progressProbe ? MAX(0, MIN(1, self.progressProbe())) : 0;
+    _slideP += (target - _slideP) * 0.4;
+    if (fabs(target - _slideP) < 0.004) _slideP = target;
+    CGSize b = self.bounds.size;
+    CGFloat screenH = MAX(b.height, [UIScreen mainScreen].bounds.size.height);
+    CGRect F = [self placeSize:[self collapsedSize]];
+    CGFloat dy = screenH - MIN(F.origin.y, screenH) + 80;
+    CGAffineTransform t = _slideP > 0.001 ? CGAffineTransformMakeTranslation(0, _slideP * dy) : CGAffineTransformIdentity;
+    if (!CGAffineTransformEqualToTransform(self.transform, t)) self.transform = t;
+}
+
 - (void)linkFired:(CADisplayLink *)link {
     if (![self gateLocked]) return;
+    [self followProgress];
     [self checkSuppressedAnimated:YES];
 }
 
@@ -1029,7 +1044,7 @@ static UIColor *NBAccent(void) {
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (_suppressed) return nil;
+    if (_suppressed || _slideP > 0.4) return nil;
     for (NBLockButton *b in @[_btnL, _btnR]) {
         if (b.hidden || b.alpha < 0.05) continue;
         CGPoint bp = [self convertPoint:point toView:b];
@@ -1064,6 +1079,7 @@ static UIColor *NBAccent(void) {
 
 - (void)setActive:(BOOL)active {
     _active = active;
+    if (active) { _slideP = 0; self.transform = CGAffineTransformIdentity; }
     [[NBDataSource shared] setPolling:active];
     [_tick invalidate];
     _tick = nil;

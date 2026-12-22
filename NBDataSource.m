@@ -210,6 +210,7 @@ static void NBWriteClockDebug(NSString *body) {
 - (NSArray<NBItem *> *)items { return _items ?: @[]; }
 
 - (BOOL)hasMedia { return _media != nil; }
+- (NBItem *)mediaItem { return _media; }
 
 #pragma mark Setup
 
