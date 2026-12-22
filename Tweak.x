@@ -24,6 +24,7 @@ static NSHashTable<UIView *> *gHiddenHint;
 static int gDumpCount;
 
 static BOOL NBShouldHideBar(void);
+static CGFloat NBSlideProgress(void);
 
 static BOOL NBIsLocked(void) {
     Class c = NSClassFromString(@"SBLockScreenManager");
