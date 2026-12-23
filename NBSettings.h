@@ -14,6 +14,7 @@ extern NSString *const NBSettingsChangedNotification;
 @property (nonatomic, readonly) BOOL hideStockPlayer;
 @property (nonatomic, readonly) BOOL hideUnlockHint;
 @property (nonatomic, readonly) BOOL haptics;
+@property (nonatomic, readonly) BOOL diagEnabled;  // write the diagnostics file
 @property (nonatomic, readonly) BOOL useBlur;
 @property (nonatomic, readonly) BOOL capsuleArcs;   // "( )" marks beside the capsule
 @property (nonatomic, readonly) BOOL artTint;
