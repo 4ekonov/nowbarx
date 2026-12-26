@@ -1,3 +1,4 @@
+#import <notify.h>
 #import <UIKit/UIKit.h>
 #import "NBBarView.h"
 #import "NBDataSource.h"
@@ -49,7 +50,7 @@ static BOOL gRealLock;   // this cover-sheet session is a genuine lock screen (s
 // that is what tells them apart (events and isUILocked fire in both). Once the cover sheet is gone, nothing
 // brings the bar back until the next session shows the stock buttons again.
 static BOOL NBIsLocked(void) {
-    if (!gCoverVisible || gParked) return NO;   // after an unlock only a screen-off (hasBlankedScreen) brings the bar back
+    if (!gCoverVisible || gParked) return NO;   // after an unlock only a screen-off (screen off) brings the bar back
     UIView *q = gQuick;
     if (!gRealLock && q && q.window && NBEffectiveAlpha(q) >= 0.95) {
         gRealLock = YES;
@@ -772,11 +773,19 @@ static void NBHidePlayerView(UIViewController *vc) {
 
 %end
 
-static void NBLockEvent(CFNotificationCenterRef c, void *o, CFStringRef name, const void *obj, CFDictionaryRef ui) {
-    NSString *n = (__bridge NSString *)name;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        gParked = NO;
-        NBLogLine([@"EVENT unparked by " stringByAppendingString:n]);
+// The screen going off is the only reliable "the phone was locked" signal: lockcomplete, hasBlankedScreen and
+// isUILocked all fire while the curtain is pulled or the phone is being unlocked.
+static int gDisplayToken;
+static int gBlankToken;
+static void NBWatchDisplay(void) {
+    notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &gBlankToken, dispatch_get_main_queue(), ^(int tok) {
+        NBLogLine(@"EVENT hasBlankedScreen (log only)");
+    });
+    notify_register_dispatch("com.apple.iokit.hid.displayStatus", &gDisplayToken, dispatch_get_main_queue(), ^(int tok) {
+        uint64_t s = 1;
+        notify_get_state(tok, &s);
+        NBLogLine([NSString stringWithFormat:@"EVENT display %@", s ? @"on" : @"off"]);
+        if (!s) { gParked = NO; NBLogLine(@"EVENT unparked: screen off"); }
     });
 }
 
@@ -793,10 +802,7 @@ static void NBLockEvent(CFNotificationCenterRef c, void *o, CFStringRef name, co
         [kc addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = NO; }];
         [NBSettings shared];
         [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tm) { NBZombieScan(); }];
-        for (NSString *nn in @[@"com.apple.springboard.hasBlankedScreen"]) {
-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
-                NBLockEvent, (__bridge CFStringRef)nn, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-        }
+        NBWatchDisplay();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!NBRawLocked()) { gParked = YES; NBLogLine(@"EVENT parked (startup, phone unlocked)"); }
         });
