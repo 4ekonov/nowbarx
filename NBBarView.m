@@ -998,7 +998,6 @@ static UIColor *NBAccent(void) {
 
 - (void)linkFired:(CADisplayLink *)link {
     if (![self gateLocked]) return;
-    [self followProgress];
     [self checkSuppressedAnimated:YES];
 }
 
@@ -1086,7 +1085,7 @@ static UIColor *NBAccent(void) {
 
 - (void)setActive:(BOOL)active {
     _active = active;
-    if (active) { _slideP = 0; self.transform = CGAffineTransformIdentity; }
+    _slideP = 0;
     [[NBDataSource shared] setPolling:active];
     [_tick invalidate];
     _tick = nil;

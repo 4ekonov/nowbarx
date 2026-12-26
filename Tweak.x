@@ -50,7 +50,7 @@ static BOOL gRealLock;   // this cover-sheet session is a genuine lock screen (s
 // that is what tells them apart (events and isUILocked fire in both). Once the cover sheet is gone, nothing
 // brings the bar back until the next session shows the stock buttons again.
 static BOOL NBIsLocked(void) {
-    if (!gCoverVisible) return NO;
+    if (!gCoverVisible || gParked) return NO;   // after an unlock only a screen-off (hasBlankedScreen) brings the bar back
     UIView *q = gQuick;
     if (!gRealLock && q && q.window && NBEffectiveAlpha(q) >= 0.95) {
         gRealLock = YES;
@@ -771,7 +771,7 @@ static void NBLockEvent(CFNotificationCenterRef c, void *o, CFStringRef name, co
         [kc addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = YES; }];
         [kc addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = NO; }];
         [NBSettings shared];
-        for (NSString *nn in @[@"com.apple.springboard.lockcomplete"]) {
+        for (NSString *nn in @[@"com.apple.springboard.hasBlankedScreen"]) {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
                 NBLockEvent, (__bridge CFStringRef)nn, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         }
