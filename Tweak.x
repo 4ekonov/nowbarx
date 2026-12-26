@@ -25,6 +25,8 @@ static int gDumpCount;
 
 static BOOL NBShouldHideBar(void);
 
+static void NBLogLine(NSString *line);
+
 static BOOL gCoverVisible;     // the cover sheet is on screen
 static BOOL gSessionLocked;    // it appeared while the phone was locked (= the real lock screen, not a curtain)
 
@@ -41,7 +43,10 @@ static BOOL NBRawLocked(void) {
 // when the cover sheet appears, and kept until it goes away. A curtain pulled over the home screen or an app
 // appears while the phone is already unlocked, so the bar stays away for that whole session.
 static BOOL NBIsLocked(void) {
-    if (!gSessionLocked && NBRawLocked()) gSessionLocked = YES;   // locked later than the cover sheet appeared
+    if (!gSessionLocked && NBRawLocked()) {   // locked later than the cover sheet appeared
+        gSessionLocked = YES;
+        NBLogLine(@"EVENT session upgraded: phone is locked");
+    }
     if (!gSessionLocked) return NO;
     UIView *h = gHost;
     if (!h || !h.window || h.window.hidden) return NO;
@@ -51,7 +56,6 @@ static BOOL NBIsLocked(void) {
     return YES;
 }
 static void NBUpdateStock(void);
-static CGFloat NBSlideProgress(void);
 static void NBLogState(CGFloat p);
 static void NBLogLine(NSString *line);
 
@@ -66,7 +70,7 @@ static void NBEnsureBar(UIViewController *vc) {
         gBar = [[NBBarView alloc] initWithFrame:host.bounds];
         gBar.suppressProbe = ^BOOL{ return NBShouldHideBar(); };
         gBar.lockedProbe = ^BOOL{ return NBIsLocked(); };
-        gBar.progressProbe = ^CGFloat{ CGFloat p = NBSlideProgress(); NBLogState(p); return p; };
+        gBar.progressProbe = ^CGFloat{ NBLogState(0); return 0; };   // only logs; the bar rides with the lock screen
         gBar.tickHook = ^{ NBUpdateStock(); };   // the system brings hidden views back from time to time
     }
     if (gBar.superview != host) {
@@ -156,11 +160,28 @@ static void NBHidePlayerAround(UIView *label, UIView *host) {
     NBHideView(best, gHiddenMedia);
 }
 
+// iOS 16: the player is a platter with custom content inside the notification list (no MRU / MediaControls views).
+static void NBHidePlatterAround(UIView *custom, UIView *host) {
+    UIView *target = nil;
+    for (UIView *a = custom.superview; a && a != host; a = a.superview) {
+        NSString *n = NSStringFromClass([a class]);
+        if ([n containsString:@"NotificationListView"] || [n containsString:@"CoverSheet"]) break;
+        if ([n containsString:@"PLPlatterView"] || [n containsString:@"NotificationListCell"]) target = a;
+    }
+    if (!target) target = custom;
+    if (!target.hidden) NBLogLine([NSString stringWithFormat:@"PLAYER hidden: %@ (custom content %@)", NSStringFromClass([target class]), NSStringFromClass([custom class])]);
+    NBHideView(target, gHiddenMedia);
+}
+
 static void NBScan(UIView *root, UIView *host, BOOL media, BOOL hint, int depth) {
     if (depth > 14) return;
     for (UIView *v in [root.subviews copy]) {
         if (v == gBar) continue;
         NSString *cn = NSStringFromClass([v class]);
+        if (media && [cn isEqualToString:@"PLPlatterCustomContentView"]) {
+            NBHidePlatterAround(v, host);
+            continue;
+        }
         if (media && NBIsStockMedia(v)) {
             NBHideMediaWithBackground(v, host);
             continue;
@@ -379,41 +400,10 @@ static BOOL NBEditorVisible(void) {
     return found;
 }
 
-static CGFloat gRestY, gRestScale = 1;
 static BOOL gQuickSeenFull;   // the stock buttons were fully visible at some point of this lock session
 
-// 0...1: how far the lock screen has been pulled away from its resting state. Driven by the system itself
-// (the unlock swipe moves the cover sheet and fades the stock buttons), so the bar follows the finger.
-static CGFloat NBSlideProgress(void) {
-    UIView *host = gHost;
-    if (!host || !host.window) return 0;
-    if (CFAbsoluteTimeGetCurrent() < gBaselineUntil) {   // the wake-up animation must not move the bar; learn the resting geometry
-        CGRect r0 = [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
-        gRestY = r0.origin.y;
-        gRestScale = host.bounds.size.height > 1 ? r0.size.height / host.bounds.size.height : 1;
-        return 0;
-    }
-    CGFloat p = 0;
-    CALayer *pl = host.layer.presentationLayer ?: host.layer;
-    CGPoint o = [pl convertPoint:CGPointZero toLayer:host.window.layer];
-    if (o.y < -2) p = MAX(p, MIN(1, -o.y / 140.0));
-    CGRect sr = [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];   // all ancestors included
-    CGFloat sc = host.bounds.size.height > 1 ? sr.size.height / host.bounds.size.height : 1;
-    CGFloat dyUp = gRestY - sr.origin.y;          // pulled up compared with the resting position
-    if (dyUp > 2) p = MAX(p, MIN(1, dyUp / 140.0));
-    if (gRestScale - sc > 0.015) p = MAX(p, MIN(1, (gRestScale - sc) / 0.12));
-    CGFloat ha = NBEffectiveAlpha(host);
-    if (ha < 0.98) p = MAX(p, MIN(1, (1 - ha) / 0.8));
-    UIView *q = gQuick;
-    if (q && q.window) {
-        CGFloat qa = NBEffectiveAlpha(q);
-        if (qa >= 0.95) gQuickSeenFull = YES;
-        else if (gQuickSeenFull) p = MAX(p, MIN(1, (1 - qa) / 0.8));
-    }
-    return p;
-}
-
 static BOOL NBShouldHideBar(void) {
+    if (gQuick.window && NBEffectiveAlpha(gQuick) >= 0.95) gQuickSeenFull = YES;
     UIView *host = gHost;
     if (!host || !host.window) return NO;
 
@@ -434,6 +424,7 @@ static BOOL NBShouldHideBar(void) {
     if (NBKeyboardOnScreen()) reason = @"keyboard";
     else if (gPasscodeCached) reason = @"passcode";
     else if (NBEditorVisible()) reason = @"editor";
+    else if (!learning && gQuickSeenFull && gQuick.window && NBEffectiveAlpha(gQuick) < 0.1) reason = @"quick-hidden";
 
     if (!reason) {
         for (UIScrollView *sv in gPageScrolls.allObjects) {
@@ -548,6 +539,25 @@ static void NBLogMediaInfo(void) {
         NBLogLine([NSString stringWithFormat:@"MEDIAINFO title label found inHost=%d chain: %@", inHost, c]);
     } else {
         NBLogLine(@"MEDIAINFO title label NOT found in the cover sheet window");
+    }
+    UIView *cc = nil;
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:host.window];
+    for (int g = 0; stack.count && g < 4000 && !cc; g++) {
+        UIView *x = stack.firstObject; [stack removeObjectAtIndex:0];
+        if ([NSStringFromClass([x class]) isEqualToString:@"PLPlatterCustomContentView"]) { cc = x; break; }
+        for (UIView *s in x.subviews) if (s != gBar) [stack addObject:s];
+    }
+    if (cc) {
+        NSMutableString *inner = [NSMutableString string];
+        NSMutableArray<NSArray *> *q = [NSMutableArray arrayWithObject:@[cc, @0]];
+        int n = 0;
+        while (q.count && n++ < 60) {
+            NSArray *e = q.firstObject; [q removeObjectAtIndex:0];
+            UIView *x = e[0]; int d = [e[1] intValue];
+            [inner appendFormat:@"%*s%@ %.0fx%.0f\n", d * 2, "", NSStringFromClass([x class]), x.bounds.size.width, x.bounds.size.height];
+            if (d < 6) for (UIView *s in x.subviews) [q addObject:@[s, @(d + 1)]];
+        }
+        NBLogLine([@"MEDIAINFO custom content tree:\n" stringByAppendingString:inner]);
     }
     NBLogLine([NSString stringWithFormat:@"MEDIAINFO hiddenMedia=%lu hideStockPlayer=%d", (unsigned long)gHiddenMedia.count, [NBSettings shared].hideStockPlayer]);
     NSMutableString *cls = [NSMutableString string];
