@@ -596,23 +596,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Журнал состояния экрана блокировки. Воспроизведи проблему (шторка, редактор, плеер), потом нажми «Собрать и отправить» и выбери AirDrop. В журнале нет текста уведомлений.</string>
+			<string>Текстовый журнал состояния экрана блокировки пишется всегда. Воспроизведи проблему, потом нажми «Отправить журнал» и выбери AirDrop. Текста уведомлений в нём нет.</string>
 			<key>label</key>
 			<string>Диагностика</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.nowbarx.prefs/reload</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.nowbarx.prefs</string>
-			<key>key</key>
-			<string>diagEnabled</string>
-			<key>label</key>
-			<string>Вести журнал диагностики</string>
 		</dict>
 		<dict>
 			<key>action</key>
@@ -620,7 +606,7 @@
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
-			<string>Собрать и отправить журнал (AirDrop)</string>
+			<string>Отправить журнал (AirDrop)</string>
 		</dict>
 		<dict>
 			<key>action</key>

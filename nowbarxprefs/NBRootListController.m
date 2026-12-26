@@ -2,11 +2,7 @@
 #import <Preferences/PSSpecifier.h>
 #import <UIKit/UIKit.h>
 
-static NSString *const kDiagPath = @"/var/mobile/Library/Preferences/com.nowbarx.diag.txt";
-
-static void NBPost(CFStringRef name) {
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, NULL, NULL, YES);
-}
+static NSString *const kLogPath = @"/var/mobile/Library/Preferences/com.nowbarx.diag.txt";
 
 @implementation NBRootListController
 
@@ -25,29 +21,25 @@ static void NBPost(CFStringRef name) {
     [self presentViewController:a animated:YES completion:nil];
 }
 
-// Asks SpringBoard (where the tweak runs) to add a fresh snapshot, then opens the share sheet (AirDrop).
 - (void)shareDiagnostics {
-    NBPost(CFSTR("com.nowbarx.prefs/diag"));
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        NSFileManager *fm = [NSFileManager defaultManager];
-        if (![fm fileExistsAtPath:kDiagPath]) {
-            [self nb_alert:@"Журнала нет" message:@"Включи «Вести журнал диагностики», сделай Respring и воспроизведи проблему на экране блокировки."];
-            return;
-        }
-        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"NowBarX-log.txt"];
-        [fm removeItemAtPath:tmp error:nil];
-        NSError *err = nil;
-        [fm copyItemAtPath:kDiagPath toPath:tmp error:&err];
-        NSURL *url = [NSURL fileURLWithPath:(err ? kDiagPath : tmp)];
-        UIActivityViewController *avc = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
-        avc.popoverPresentationController.sourceView = self.view;
-        avc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
-        [self presentViewController:avc animated:YES completion:nil];
-    });
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:kLogPath]) {
+        [self nb_alert:@"Журнала нет" message:@"Воспроизведи проблему на экране блокировки и открой эту страницу снова."];
+        return;
+    }
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"NowBarX-log.txt"];
+    [fm removeItemAtPath:tmp error:nil];
+    NSError *err = nil;
+    [fm copyItemAtPath:kLogPath toPath:tmp error:&err];
+    NSURL *url = [NSURL fileURLWithPath:(err ? kLogPath : tmp)];
+    UIActivityViewController *avc = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    avc.popoverPresentationController.sourceView = self.view;
+    avc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:avc animated:YES completion:nil];
 }
 
 - (void)clearDiagnostics {
-    NBPost(CFSTR("com.nowbarx.prefs/diagclear"));
+    [[NSFileManager defaultManager] removeItemAtPath:kLogPath error:nil];
     [self nb_alert:@"Готово" message:@"Журнал очищен."];
 }
 

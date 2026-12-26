@@ -2,7 +2,6 @@
 #import "NBBarView.h"
 #import "NBDataSource.h"
 #import "NBSettings.h"
-#import "NBDiag.h"
 #import <objc/message.h>
 
 @interface CSCoverSheetViewController : UIViewController
@@ -42,8 +41,8 @@ static BOOL NBIsLocked(void) {
 }
 static void NBUpdateStock(void);
 static CGFloat NBSlideProgress(void);
-static void NBDiagSample(CGFloat p);
-static void NBDiagSnapshot(NSString *why, BOOL force);
+static void NBLogState(CGFloat p);
+static void NBLogLine(NSString *line);
 
 static __weak UIViewController *gCover;
 
@@ -56,7 +55,7 @@ static void NBEnsureBar(UIViewController *vc) {
         gBar = [[NBBarView alloc] initWithFrame:host.bounds];
         gBar.suppressProbe = ^BOOL{ return NBShouldHideBar(); };
         gBar.lockedProbe = ^BOOL{ return NBIsLocked(); };
-        gBar.progressProbe = ^CGFloat{ CGFloat p = NBSlideProgress(); NBDiagSample(p); return p; };
+        gBar.progressProbe = ^CGFloat{ CGFloat p = NBSlideProgress(); NBLogState(p); return p; };
         gBar.tickHook = ^{ NBUpdateStock(); };   // the system brings hidden views back from time to time
     }
     if (gBar.superview != host) {
@@ -440,15 +439,34 @@ static void NBDumpScrolls(UIView *v, int depth, NSMutableString *out) {
 
 #pragma mark - Hooks
 
-#pragma mark - Diagnostics (collected from the tweak's settings page)
+#pragma mark - Text log (state timeline only, for the settings page "send log")
 
-static NSMutableDictionary<NSString *, NSNumber *> *gSnapCounts;
-static int gSnapTotal;
-static NSString *gLastState, *gLastSig;
-static CFAbsoluteTime gLastSample, gLastSigCheck;
-static BOOL gSwipeSnap, gAnomalyLogged;
+static NSString *const kLogPath = @"/var/mobile/Library/Preferences/com.nowbarx.diag.txt";
+static NSString *gLastState;
+static CFAbsoluteTime gLastLogTime;
 
-static NSString *NBDiagStateString(CGFloat p) {
+static void NBLogLine(NSString *line) {
+    @try {
+        static NSDateFormatter *df;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ df = [NSDateFormatter new]; df.dateFormat = @"HH:mm:ss.SSS"; });
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDictionary *at = [fm attributesOfItemAtPath:kLogPath error:nil];
+        if (!at) [fm createFileAtPath:kLogPath contents:nil attributes:nil];
+        else if ([at fileSize] > 300 * 1024) [@"" writeToFile:kLogPath atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:kLogPath];
+        if (!h) return;
+        [h seekToEndOfFile];
+        [h writeData:[[NSString stringWithFormat:@"%@ %@\n", [df stringFromDate:[NSDate date]], line] dataUsingEncoding:NSUTF8StringEncoding]];
+        [h closeFile];
+    } @catch (NSException *e) {}
+}
+
+// Only public values: no view trees, no private selectors.
+static void NBLogState(CGFloat p) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - gLastLogTime < 0.1) return;
+    gLastLogTime = now;
     UIView *host = gHost;
     CGPoint o = CGPointZero;
     if (host.window) {
@@ -457,81 +475,14 @@ static NSString *NBDiagStateString(CGFloat p) {
     }
     UIView *q = gQuick;
     CGFloat qa = (q && q.window) ? NBEffectiveAlpha(q) : -1;
-    return [NSString stringWithFormat:@"locked=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu hiddenHint=%lu",
+    CGFloat ha = host ? NBEffectiveAlpha(host) : -1;
+    NSString *st = [NSString stringWithFormat:@"locked=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu",
         NBIsLocked(), gBar.hidden, round(gBar.transform.ty / 20) * 20, round(p * 10) / 10, round(o.y / 10) * 10,
-        host ? round(NBEffectiveAlpha(host) * 10) / 10 : -1, round(qa * 10) / 10, gQuickSeenFull, gEditorCached, gReason ?: @"-",
-        gKeyboardUp, gPasscodeCached, [[NBDataSource shared] hasMedia],
-        (unsigned long)gHiddenMedia.count, (unsigned long)gHiddenHint.count];
-}
-
-static NSString *NBDiagWindowSig(void) {
-    NSMutableString *s = [NSMutableString string];
-    UIViewController *c = gCover;
-    if (c) {
-        if (c.presentedViewController) [s appendFormat:@"PRESENTED=%@;", NSStringFromClass([c.presentedViewController class])];
-        for (UIViewController *k in c.childViewControllers) [s appendFormat:@"child=%@,", NSStringFromClass([k class])];
-    }
-    return s;
-}
-
-static void NBDiagSnapshotUnsafe(NSString *why, BOOL force);
-
-// A crash inside a snapshot leaves a marker file; the next start then switches the diagnostics off for good
-// (until the log is cleared), so SpringBoard can never get stuck in safe mode because of them.
-static void NBDiagSnapshot(NSString *why, BOOL force) {
-    if (![NBDiag enabled]) return;
-    [NBDiag beginRisky];
-    @try { NBDiagSnapshotUnsafe(why, force); } @catch (NSException *e) { [NBDiag log:[@"snapshot exception: " stringByAppendingString:e.reason ?: @"?"]]; }
-    [NBDiag endRisky];
-}
-
-static void NBDiagSnapshotUnsafe(NSString *why, BOOL force) {
-    int lim = 5;
-    NSNumber *c = gSnapCounts[why];
-    if (!force && (c.intValue >= lim || gSnapTotal >= 80)) return;
-    gSnapCounts[why] = @(c.intValue + 1);
-    gSnapTotal++;
-    NSMutableString *out = [NSMutableString stringWithFormat:@"==== SNAPSHOT %@\nstate: %@\n", why, NBDiagStateString(0)];
-    UIViewController *cv = gCover;
-    if (cv) {
-        [out appendFormat:@"coverVC=%@ presented=%@ children=", NSStringFromClass([cv class]), NSStringFromClass([cv.presentedViewController class])];
-        for (UIViewController *k in cv.childViewControllers) [out appendFormat:@"%@, ", NSStringFromClass([k class])];
-        [out appendString:@"\n"];
-    }
-    NBItem *m = [[NBDataSource shared] mediaItem];
-    if (m) [out appendFormat:@"media title=\"%@\" artist=\"%@\" playing=%d\n", m.title, m.subtitle, m.playing];
-    [NBDiag log:out];
-}
-
-// Called every frame from the bar's progress probe: logs every change of the lock screen state.
-static void NBDiagSample(CGFloat p) {
-    if (![NBDiag enabled]) return;
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (now - gLastSample < 0.05) return;
-    gLastSample = now;
-    NSString *st = NBDiagStateString(p);
-    if (![st isEqualToString:gLastState]) {
-        gLastState = st;
-        [NBDiag log:[@"STATE " stringByAppendingString:st]];
-    }
-    if (p > 0.15 && !gSwipeSnap) {
-        gSwipeSnap = YES;
-        NBDiagSnapshot(@"swipe", NO);
-    }
-    if (gBar && !gBar.hidden && !NBIsLocked() && !gAnomalyLogged) {
-        gAnomalyLogged = YES;
-        [NBDiag log:@"ANOMALY bar visible while not locked"];
-        NBDiagSnapshot(@"anomaly", NO);
-    }
-    if (now - gLastSigCheck > 0.4) {
-        gLastSigCheck = now;
-        NSString *sig = NBDiagWindowSig();
-        if (gLastSig && ![sig isEqualToString:gLastSig]) {
-            [NBDiag log:[NSString stringWithFormat:@"WINDOWS CHANGED -> %@", sig]];
-            NBDiagSnapshot(@"windows-changed", NO);
-        }
-        gLastSig = sig;
-    }
+        round(ha * 10) / 10, round(qa * 10) / 10, gQuickSeenFull, gEditorCached, gReason ?: @"-",
+        gKeyboardUp, gPasscodeCached, [[NBDataSource shared] hasMedia], (unsigned long)gHiddenMedia.count];
+    if ([st isEqualToString:gLastState]) return;
+    gLastState = st;
+    NBLogLine(st);
 }
 
 %hook CSCoverSheetViewController
@@ -544,13 +495,7 @@ static void NBDiagSample(CGFloat p) {
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     gQuickSeenFull = NO;
-    gSwipeSnap = NO;
-    gAnomalyLogged = NO;
-    gLastSig = nil;
-    [NBDiag log:@"EVENT coverSheet willAppear"];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if ([[NBDataSource shared] hasMedia]) NBDiagSnapshot(@"media", NO);
-    });
+    NBLogLine(@"EVENT coverSheet willAppear");
     gKeyboardUp = NO;   // a keyboard that was up when the lock screen went away must not stick
     gBaselineUntil = CFAbsoluteTimeGetCurrent() + 1.2;   // learn the resting scroll positions
     NBEnsureBar(self);
@@ -560,7 +505,6 @@ static void NBDiagSample(CGFloat p) {
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    NBDiagSnapshot(@"appear", NO);
     NBUpdateStock();
     NBMaybeDump();
 #ifdef NB_DEBUG
@@ -587,7 +531,7 @@ static void NBDiagSample(CGFloat p) {
 
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
-    [NBDiag log:@"EVENT coverSheet didDisappear"];
+    NBLogLine(@"EVENT coverSheet didDisappear");
     [gBar setActive:NO];
 }
 
@@ -675,9 +619,6 @@ static void NBHidePlayerView(UIViewController *vc) {
 
 %ctor {
     @autoreleasepool {
-        gSnapCounts = [NSMutableDictionary dictionary];
-        [NBDiag start];
-        [NBDiag setManualHandler:^{ NBDiagSnapshot(@"manual", YES); }];
         gHiddenMedia = [NSHashTable weakObjectsHashTable];
         gHiddenHint = [NSHashTable weakObjectsHashTable];
         gPageScrolls = [NSHashTable weakObjectsHashTable];

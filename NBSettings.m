@@ -72,7 +72,6 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
             @"useBlur": @YES,
             @"artTint": @NO,
             @"capsuleArcs": @YES,
-            @"diagEnabled": @YES,
             @"demoMode": @NO,
             @"hideOnPasscode": @YES,
             @"bottomOffset": @120.0,
@@ -140,7 +139,6 @@ static void NBPrefsCallback(CFNotificationCenterRef center, void *observer, CFSt
     _useBlur = [_defaults boolForKey:@"useBlur"];
     _artTint = [_defaults boolForKey:@"artTint"];
     _capsuleArcs = [_defaults boolForKey:@"capsuleArcs"];
-    _diagEnabled = [_defaults boolForKey:@"diagEnabled"];
     _demoMode = [_defaults boolForKey:@"demoMode"];
     _hideOnPasscode = [_defaults boolForKey:@"hideOnPasscode"];
     _bottomOffset = MAX(0, [_defaults doubleForKey:@"bottomOffset"]);
