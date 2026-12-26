@@ -1070,7 +1070,7 @@ static UIColor *NBAccent(void) {
 
 #pragma mark Lifecycle
 
-- (void)gateFired:(CADisplayLink *)l { [self gateLocked]; }
+- (void)gateFired:(CADisplayLink *)l { if (![self gateLocked] && self.progressProbe) self.progressProbe(); }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];

@@ -45,9 +45,7 @@ static BOOL NBRawLocked(void) {
 // appears while the phone is already unlocked, so the bar stays away for that whole session.
 static BOOL NBIsLocked(void) {
     if (gParked) {
-        if (!NBRawLocked()) return NO;
-        gParked = NO;
-        NBLogLine(@"EVENT unparked: phone is locked again");
+        return NO;   // only the real "device locked" notification (lockcomplete) brings the bar back
     }
     if (!gSessionLocked && NBRawLocked()) {   // locked later than the cover sheet appeared
         gSessionLocked = YES;
@@ -589,12 +587,12 @@ static void NBLogState(CGFloat p) {
     CGFloat ha = host ? NBEffectiveAlpha(host) : -1;
     CGRect sr = host.window ? [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace] : CGRectZero;
     UIWindow *hw = host.window;
-    NSString *st = [NSString stringWithFormat:@"locked=%d session=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f scrY=%.0f scrScale=%.2f winY=%.0f winA=%.1f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu",
+    NSString *st = [NSString stringWithFormat:@"locked=%d session=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f scrY=%.0f scrScale=%.2f winY=%.0f winA=%.1f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu parked=%d tx=%.0f",
         NBRawLocked(), gSessionLocked, gBar.hidden, round(gBar.transform.ty / 20) * 20, round(p * 10) / 10, round(o.y / 10) * 10,
         round(sr.origin.y / 10) * 10, round((host.bounds.size.height > 1 ? sr.size.height / host.bounds.size.height : 1) * 50) / 50,
         hw ? round(hw.frame.origin.y / 10) * 10 : 0, hw ? round(hw.alpha * 10) / 10 : -1,
         round(ha * 10) / 10, round(qa * 10) / 10, gQuickSeenFull, gEditorCached, gReason ?: @"-",
-        gKeyboardUp, gPasscodeCached, [[NBDataSource shared] hasMedia], (unsigned long)gHiddenMedia.count];
+        gKeyboardUp, gPasscodeCached, [[NBDataSource shared] hasMedia], (unsigned long)gHiddenMedia.count, gParked, gBar.transform.tx];
     if ([st isEqualToString:gLastState]) return;
     gLastState = st;
     NBLogLine(st);
@@ -766,7 +764,7 @@ static void NBLockEvent(CFNotificationCenterRef c, void *o, CFStringRef name, co
         [kc addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = YES; }];
         [kc addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = NO; }];
         [NBSettings shared];
-        for (NSString *nn in @[@"com.apple.springboard.lockcomplete", @"com.apple.springboard.hasBlankedScreen"]) {
+        for (NSString *nn in @[@"com.apple.springboard.lockcomplete"]) {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
                 NBLockEvent, (__bridge CFStringRef)nn, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         }
