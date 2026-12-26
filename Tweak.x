@@ -252,32 +252,8 @@ static void NBUpdateStock(void) {
 
 #pragma mark - Debug: dump view tree
 
-#ifdef NB_DEBUG
-static void NBDumpTree(UIView *v, int depth, NSMutableString *out) {
-    if (depth > 10) return;
-    NSString *extra = @"";
-    if ([v isKindOfClass:[UIScrollView class]]) {
-        UIScrollView *sv = (UIScrollView *)v;
-        extra = [NSString stringWithFormat:@" SCROLL offset=%@ size=%@ inset=%@", NSStringFromCGPoint(sv.contentOffset), NSStringFromCGSize(sv.contentSize), NSStringFromUIEdgeInsets(sv.adjustedContentInset)];
-    }
-    [out appendFormat:@"%@%@ alpha=%.2f hidden=%d frame=%@%@\n",
-        [@"" stringByPaddingToLength:(NSUInteger)depth * 2 withString:@" " startingAtIndex:0],
-        NSStringFromClass([v class]), v.alpha, v.hidden, NSStringFromCGRect(v.frame), extra];
-    for (UIView *s in v.subviews) NBDumpTree(s, depth + 1, out);
-}
-
-static void NBMaybeDump(void) {
-    UIView *host = gHost;
-    if (!host || gDumpCount >= 3) return;
-    if (![[NBDataSource shared] hasMedia]) return;
-    gDumpCount++;
-    NSMutableString *out = [NSMutableString string];
-    NBDumpTree(host, 0, out);
-    [out writeToFile:@"/var/mobile/Documents/NowBarX-views.txt" atomically:YES encoding:NSUTF8StringEncoding error:nil];
-}
-#else
 static void NBMaybeDump(void) {}
-#endif
+
 
 #pragma mark - Menus, search, notification history, passcode, keyboard
 
@@ -383,30 +359,15 @@ static BOOL NBEditorVisible(void) {
         if ([sc isKindOfClass:[UIWindowScene class]]) [wins addObjectsFromArray:((UIWindowScene *)sc).windows];
     }
     for (UIWindow *w in [UIApplication sharedApplication].windows) if (![wins containsObject:w]) [wins addObject:w];
-#ifdef NB_DEBUG
-    static NSString *lastLog;
-    static int logWrites;
-    NSMutableString *log = [NSMutableString string];
-#else
     NSMutableString *log = nil;
-#endif
+
     for (UIWindow *w in wins) {
         if (w.hidden || w.alpha < 0.05) continue;
         NSString *wn = NSStringFromClass([w class]);
-#ifdef NB_DEBUG
-        [log appendFormat:@"WINDOW %@ level=%.0f vc=%@\n", wn, w.windowLevel, NSStringFromClass([w.rootViewController class])];
-#endif
+
         if (NBEditorName(wn) || NBFindEditor(w, w, 0, log)) { found = YES; break; }
     }
-#ifdef NB_DEBUG
-    if (![log isEqualToString:lastLog] && logWrites < 40) {
-        lastLog = [log copy];
-        logWrites++;
-        NSString *path = @"/var/mobile/Documents/NowBarX-windows.txt";
-        NSString *old = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
-        [[old stringByAppendingFormat:@"=== %@ editor=%d\n%@\n", [NSDate date], found, log] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    }
-#endif
+
     gEditorCached = found;
     return found;
 }
@@ -447,36 +408,12 @@ static BOOL NBShouldHideBar(void) {
             }
         }
     }
-#ifdef NB_DEBUG
-    static NSString *lastKind;
-    static int writes;
-    NSString *kind = [[reason componentsSeparatedByString:@" "] firstObject];
-    if (!(kind == lastKind || [kind isEqualToString:lastKind]) && writes < 60) {
-        lastKind = kind;
-        writes++;
-        NSString *path = @"/var/mobile/Documents/NowBarX-menus.txt";
-        NSString *old = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
-        NSString *line = [NSString stringWithFormat:@"%@ hide=%@ pages=%lu notif=%lu\n", [NSDate date], reason ?: @"no", (unsigned long)gPageScrolls.count, (unsigned long)gNotifScrolls.count];
-        [[old stringByAppendingString:line] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    }
-#endif
+
     gReason = reason;
     return reason != nil;
 }
 
-#ifdef NB_DEBUG
-// Every scroll view of the lock screen, to see what the pages are called if detection does not work.
-static void NBDumpScrolls(UIView *v, int depth, NSMutableString *out) {
-    if (depth > 16) return;
-    if ([v isKindOfClass:[UIScrollView class]]) {
-        UIScrollView *sv = (UIScrollView *)v;
-        [out appendFormat:@"%@ bounds=%@ content=%@ offset=%@ inset=%@ paging=%d depth=%d\n", NSStringFromClass([v class]),
-            NSStringFromCGSize(sv.bounds.size), NSStringFromCGSize(sv.contentSize), NSStringFromCGPoint(sv.contentOffset),
-            NSStringFromUIEdgeInsets(sv.adjustedContentInset), sv.isPagingEnabled, depth];
-    }
-    for (UIView *s in v.subviews) NBDumpScrolls(s, depth + 1, out);
-}
-#endif
+
 
 #pragma mark - Hooks
 
@@ -485,6 +422,58 @@ static void NBDumpScrolls(UIView *v, int depth, NSMutableString *out) {
 static NSString *const kLogPath = @"/var/mobile/Library/Preferences/com.nowbarx.diag.txt";
 static NSString *gLastState;
 static CFAbsoluteTime gLastLogTime;
+
+
+// Class names only (never any text): what is on screen when the cover sheet shows up while the bar is parked.
+static void NBTreeNames(UIView *v, int depth, NSMutableString *out) {
+    if (depth > 6 || out.length > 6000) return;
+    [out appendFormat:@"%@%@ a=%.1f h=%d %.0fx%.0f@%.0f,%.0f%@\n",
+        [@"" stringByPaddingToLength:(NSUInteger)depth * 2 withString:@" " startingAtIndex:0],
+        NSStringFromClass([v class]), v.alpha, v.hidden, v.frame.size.width, v.frame.size.height, v.frame.origin.x, v.frame.origin.y,
+        (v == (UIView *)gBar) ? @"  <== NOWBAR" : @""];
+    for (UIView *s in v.subviews) NBTreeNames(s, depth + 1, out);
+}
+
+static void NBLogCurtain(void) {
+    UIView *h = gHost;
+    NSMutableString *out = [NSMutableString stringWithFormat:@"CURTAIN bar: hidden=%d alpha=%.1f tx=%.0f window=%d superview=%@ parked=%d real=%d\n",
+        gBar.hidden, gBar.alpha, gBar.transform.tx, gBar.window != nil, NSStringFromClass([gBar.superview class]), gParked, gRealLock];
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        [out appendFormat:@"  window %@ lvl=%.0f hidden=%d a=%.1f\n", NSStringFromClass([w class]), w.windowLevel, w.hidden, w.alpha];
+    }
+    if (h.window) NBTreeNames(h.window, 0, out);
+    NBLogLine(out);
+}
+
+// Looks for any NowBarX view that is visible while it should not be (home screen, apps): names its superview chain.
+static NSString *gLastZombie;
+static void NBZombieWalk(UIView *v, NSString *chain, BOOL ok, NSMutableString *found, int *budget) {
+    if (!v || (*budget)-- <= 0) return;
+    BOOL vis = ok && !v.hidden && v.alpha > 0.01;
+    NSString *cn = NSStringFromClass([v class]);
+    NSString *c2 = [chain stringByAppendingFormat:@"/%@", cn];
+    if (vis && [cn isEqualToString:@"NBBarView"]) {
+        CGRect r = [v convertRect:v.bounds toView:nil];
+        if (r.origin.x > -2000 && r.origin.x < 3000) [found appendFormat:@"  VISIBLE %@ frame=%@ tx=%.0f\n", c2, NSStringFromCGRect(r), v.transform.tx];
+    }
+    for (UIView *s in v.subviews) NBZombieWalk(s, c2, vis, found, budget);
+}
+
+static void NBZombieScan(void) {
+    if (gCoverVisible && !gParked) return;   // legitimate: the lock screen itself
+    NSMutableString *found = [NSMutableString string];
+    int budget = 6000;
+    for (UIWindow *win in [UIApplication sharedApplication].windows) {
+        if (win.hidden || win.alpha < 0.01) continue;
+        NBZombieWalk(win, NSStringFromClass([win class]), YES, found, &budget);
+    }
+    if (found.length && ![found isEqualToString:gLastZombie]) {
+        gLastZombie = [found copy];
+        NBLogLine([@"ZOMBIE nowbar visible outside the lock screen:\n" stringByAppendingString:found]);
+        gBar.hidden = YES;
+        gBar.transform = CGAffineTransformMakeTranslation(-4000, 0);
+    } else if (!found.length) gLastZombie = nil;
+}
 
 static void NBLogLine(NSString *line) {
     @try {
@@ -622,6 +611,11 @@ static void NBLogState(CGFloat p) {
     }
     gQuickSeenFull = NO;
     NBLogLine(@"EVENT coverSheet willAppear");
+    if (gParked) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (gCoverVisible && gParked) NBLogCurtain();
+        });
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (gCoverVisible && [[NBDataSource shared] hasMedia]) NBLogMediaInfo();
     });
@@ -636,19 +630,7 @@ static void NBLogState(CGFloat p) {
     %orig;
     NBUpdateStock();
     NBMaybeDump();
-#ifdef NB_DEBUG
-    static int scrollDumps;
-    if (scrollDumps < 3) {
-        scrollDumps++;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            UIView *h = gHost;
-            if (!h) return;
-            NSMutableString *out = [NSMutableString string];
-            NBDumpScrolls(h, 0, out);
-            [out writeToFile:[NSString stringWithFormat:@"/var/mobile/Documents/NowBarX-scrolls-%d.txt", scrollDumps] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        });
-    }
-#endif
+
 }
 
 - (void)viewDidLayoutSubviews {
@@ -656,6 +638,12 @@ static void NBLogState(CGFloat p) {
     NBEnsureBar(self);
     NBUpdateStock();
     [gBar checkSuppressed];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    NBLogLine(@"EVENT coverSheet willDisappear");
+    [gBar setActive:NO];   // the bar is gone before the system can take any picture of the lock screen
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -771,6 +759,7 @@ static void NBLockEvent(CFNotificationCenterRef c, void *o, CFStringRef name, co
         [kc addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = YES; }];
         [kc addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = NO; }];
         [NBSettings shared];
+        [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tm) { NBZombieScan(); }];
         for (NSString *nn in @[@"com.apple.springboard.hasBlankedScreen"]) {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
                 NBLockEvent, (__bridge CFStringRef)nn, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
