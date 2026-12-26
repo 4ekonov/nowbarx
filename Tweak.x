@@ -44,7 +44,8 @@ static BOOL NBRawLocked(void) {
 // when the cover sheet appears, and kept until it goes away. A curtain pulled over the home screen or an app
 // appears while the phone is already unlocked, so the bar stays away for that whole session.
 static CGFloat NBEffectiveAlpha(UIView *v);
-static BOOL gRealLock;   // this cover-sheet session is a genuine lock screen (stock flashlight/camera buttons were shown)
+static BOOL gRealLock;
+static BOOL gLeaving;    // willDisappear seen, didDisappear not yet (the unlock animation is still running)   // this cover-sheet session is a genuine lock screen (stock flashlight/camera buttons were shown)
 
 // The notification curtain pulled over the home screen has no flashlight / camera buttons, the real lock screen has:
 // that is what tells them apart (events and isUILocked fire in both). Once the cover sheet is gone, nothing
@@ -634,7 +635,14 @@ static void NBLogState(CGFloat p) {
         gRealLock = NO;
         gSessionLocked = NBRawLocked();
         NBLogLine([NSString stringWithFormat:@"EVENT session start locked=%d", gSessionLocked]);
+    } else if (gLeaving && !NBRawLocked()) {
+        // The phone is already unlocked and the cover sheet comes back before it has even finished leaving:
+        // that is the curtain pulled right after unlocking, not a rubber-band on the lock screen.
+        gParked = YES;
+        gRealLock = NO;
+        NBLogLine(@"EVENT curtain right after unlock: parked");
     }
+    gLeaving = NO;
     gQuickSeenFull = NO;
     NBLogLine(@"EVENT coverSheet willAppear");
     if (gParked) {
@@ -672,6 +680,7 @@ static void NBLogState(CGFloat p) {
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     NBLogLine(@"EVENT coverSheet willDisappear");
+    gLeaving = YES;
     [gBar setActive:NO];   // the bar is gone before the system can take any picture of the lock screen
 }
 
@@ -681,6 +690,7 @@ static void NBLogState(CGFloat p) {
     gCoverVisible = NO;
     gSessionLocked = NO;
     gRealLock = NO;
+    gLeaving = NO;
     gParked = YES;
     NBLogLine(@"EVENT parked");
     for (NSNumber *dly in @[@0.3, @1.5]) {
