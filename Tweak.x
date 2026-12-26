@@ -27,6 +27,7 @@ static BOOL NBShouldHideBar(void);
 
 static void NBLogLine(NSString *line);
 
+static BOOL gParked;           // the phone was unlocked and the lock screen is gone: the bar stays away until the next lock
 static BOOL gCoverVisible;     // the cover sheet is on screen
 static BOOL gSessionLocked;    // it appeared while the phone was locked (= the real lock screen, not a curtain)
 
@@ -43,6 +44,11 @@ static BOOL NBRawLocked(void) {
 // when the cover sheet appears, and kept until it goes away. A curtain pulled over the home screen or an app
 // appears while the phone is already unlocked, so the bar stays away for that whole session.
 static BOOL NBIsLocked(void) {
+    if (gParked) {
+        if (!NBRawLocked()) return NO;
+        gParked = NO;
+        NBLogLine(@"EVENT unparked: phone is locked again");
+    }
     if (!gSessionLocked && NBRawLocked()) {   // locked later than the cover sheet appeared
         gSessionLocked = YES;
         NBLogLine(@"EVENT session upgraded: phone is locked");
@@ -651,6 +657,10 @@ static void NBLogState(CGFloat p) {
     NBLogLine(@"EVENT coverSheet didDisappear");
     gCoverVisible = NO;
     gSessionLocked = NO;
+    if (!NBRawLocked()) {   // unlocked and gone: no curtain, notification panel or app switcher may bring the bar back
+        gParked = YES;
+        NBLogLine(@"EVENT parked");
+    }
     [gBar setActive:NO];
 }
 
@@ -736,6 +746,14 @@ static void NBHidePlayerView(UIViewController *vc) {
 
 %end
 
+static void NBLockEvent(CFNotificationCenterRef c, void *o, CFStringRef name, const void *obj, CFDictionaryRef ui) {
+    NSString *n = (__bridge NSString *)name;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gParked = NO;
+        NBLogLine([@"EVENT unparked by " stringByAppendingString:n]);
+    });
+}
+
 %ctor {
     @autoreleasepool {
         gHiddenMedia = [NSHashTable weakObjectsHashTable];
@@ -748,6 +766,13 @@ static void NBHidePlayerView(UIViewController *vc) {
         [kc addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = YES; }];
         [kc addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { gKeyboardUp = NO; }];
         [NBSettings shared];
+        for (NSString *nn in @[@"com.apple.springboard.lockcomplete", @"com.apple.springboard.hasBlankedScreen"]) {
+            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+                NBLockEvent, (__bridge CFStringRef)nn, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!NBRawLocked()) { gParked = YES; NBLogLine(@"EVENT parked (startup, phone unlocked)"); }
+        });
         dispatch_async(dispatch_get_main_queue(), ^{
             [[NBDataSource shared] start];
             NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];

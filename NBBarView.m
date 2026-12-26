@@ -975,6 +975,11 @@ static UIColor *NBAccent(void) {
 - (BOOL)gateLocked {
     BOOL locked = _active && (self.lockedProbe ? self.lockedProbe() : YES);
     if (self.hidden == locked) self.hidden = !locked;
+    if (!locked) {   // out of the way in every sense: hidden, and parked far off to the left
+        if (self.transform.tx > -3999) self.transform = CGAffineTransformMakeTranslation(-4000, 0);
+    } else if (self.transform.tx < -1) {
+        self.transform = CGAffineTransformIdentity;
+    }
     return locked;
 }
 
