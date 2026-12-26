@@ -25,13 +25,23 @@ static int gDumpCount;
 
 static BOOL NBShouldHideBar(void);
 
-static BOOL NBIsLocked(void) {
+static BOOL gCoverVisible;     // the cover sheet is on screen
+static BOOL gSessionLocked;    // it appeared while the phone was locked (= the real lock screen, not a curtain)
+
+static BOOL NBRawLocked(void) {
     Class c = NSClassFromString(@"SBLockScreenManager");
     SEL sh = NSSelectorFromString(@"sharedInstance"), s = NSSelectorFromString(@"isUILocked");
     if (!c || ![(id)c respondsToSelector:sh]) return YES;
     id m = ((id (*)(id, SEL))objc_msgSend)((id)c, sh);
     if (!m || ![m respondsToSelector:s]) return YES;
-    if (!((BOOL (*)(id, SEL))objc_msgSend)(m, s)) return NO;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(m, s);
+}
+
+// With Face ID the phone counts as unlocked while the lock screen is still shown, so "locked" is decided once,
+// when the cover sheet appears, and kept until it goes away. A curtain pulled over the home screen or an app
+// appears while the phone is already unlocked, so the bar stays away for that whole session.
+static BOOL NBIsLocked(void) {
+    if (!gSessionLocked) return NO;
     UIView *h = gHost;
     if (!h || !h.window || h.window.hidden) return NO;
     for (UIView *x = h; x; x = x.superview) {
@@ -125,7 +135,8 @@ static BOOL NBIsHintText(NSString *t) {
 static BOOL NBMatchesTrack(UIView *v) {
     NBItem *it = [[NBDataSource shared] mediaItem];
     if (!it.title.length) return NO;
-    NSString *t = NBViewText(v);
+    if (![v isKindOfClass:[UILabel class]]) return NO;
+    NSString *t = ((UILabel *)v).text;
     if (!t.length || t.length > 160) return NO;
     if ([t isEqualToString:it.title]) return YES;
     if (it.subtitle.length > 2 && [t isEqualToString:it.subtitle]) return YES;
@@ -187,7 +198,11 @@ static void NBUpdateStock(void) {
     BOOL hideHint = st.enabled && st.hideUnlockHint;
     if (!hideMedia && gHiddenMedia.count) NBRestore(gHiddenMedia);
     if (!hideHint && gHiddenHint.count) NBRestore(gHiddenHint);
-    if (hideMedia || hideHint) NBScan(host, host, hideMedia, hideHint, 0);
+    if (hideMedia || hideHint) {
+        NBScan(host, host, hideMedia, hideHint, 0);
+        UIWindow *w = host.window;
+        if (w && hideMedia && !gHiddenMedia.count) NBScan(w, host, YES, NO, 0);   // the player may sit beside the host view
+    }
 }
 
 #pragma mark - Debug: dump view tree
@@ -363,13 +378,17 @@ static CGFloat NBSlideProgress(void) {
     CALayer *pl = host.layer.presentationLayer ?: host.layer;
     CGPoint o = [pl convertPoint:CGPointZero toLayer:host.window.layer];
     if (o.y < -2) p = MAX(p, MIN(1, -o.y / 140.0));
+    CGRect sr = [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];   // all ancestors included
+    if (sr.origin.y < -2) p = MAX(p, MIN(1, -sr.origin.y / 140.0));
+    CGFloat sc = host.bounds.size.height > 1 ? sr.size.height / host.bounds.size.height : 1;
+    if (sc < 0.985) p = MAX(p, MIN(1, (1 - sc) / 0.12));
     CGFloat ha = NBEffectiveAlpha(host);
     if (ha < 0.98) p = MAX(p, MIN(1, (1 - ha) / 0.8));
     UIView *q = gQuick;
     if (q && q.window) {
         CGFloat qa = NBEffectiveAlpha(q);
         if (qa >= 0.95) gQuickSeenFull = YES;
-        else if (gQuickSeenFull) p = MAX(p, MIN(1, (1 - qa) / 0.8));
+        else p = MAX(p, MIN(1, (1 - qa) / 0.8));
     }
     return p;
 }
@@ -462,6 +481,62 @@ static void NBLogLine(NSString *line) {
     } @catch (NSException *e) {}
 }
 
+// Class names only (public API): where the stock player lives and why it is not hidden.
+static void NBMediaNames(UIView *v, int depth, NSMutableDictionary<NSString *, NSNumber *> *out, UILabel **found) {
+    if (depth > 26) return;
+    NBItem *it = [[NBDataSource shared] mediaItem];
+    for (UIView *s in v.subviews) {
+        if (s == gBar) continue;
+        NSString *n = NSStringFromClass([s class]);
+        for (NSString *k in @[@"Media", @"NowPlaying", @"MRU", @"Adjunct", @"Platter", @"Player", @"Marquee", @"Notification"]) {
+            if ([n containsString:k]) { out[n] = @(out[n].intValue + 1); break; }
+        }
+        if (!*found && it.title.length && [s isKindOfClass:[UILabel class]] && [((UILabel *)s).text isEqualToString:it.title]) *found = (UILabel *)s;
+        NBMediaNames(s, depth + 1, out, found);
+    }
+}
+
+static void NBLogMediaInfo(void) {
+    static int logged;
+    if (logged++ >= 6) return;
+    UIView *host = gHost;
+    if (!host || !host.window) { NBLogLine(@"MEDIAINFO no host window"); return; }
+    NSMutableString *w = [NSMutableString string];
+    NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if ([sc isKindOfClass:[UIWindowScene class]]) [wins addObjectsFromArray:((UIWindowScene *)sc).windows];
+    }
+    for (UIWindow *x in wins) [w appendFormat:@"%@/lvl%.0f/%@/a%.1f%@ ", NSStringFromClass([x class]), x.windowLevel, x.hidden ? @"hid" : @"vis", x.alpha, x == host.window ? @"(HOST)" : @""];
+    NBLogLine([@"MEDIAINFO windows: " stringByAppendingString:w]);
+    NSMutableString *chain = [NSMutableString string];
+    for (UIView *x = host; x; x = x.superview) [chain appendFormat:@"%@ < ", NSStringFromClass([x class])];
+    NBLogLine([@"MEDIAINFO host chain: " stringByAppendingString:chain]);
+    NSMutableString *top = [NSMutableString string];
+    for (UIView *x in host.window.subviews) [top appendFormat:@"%@, ", NSStringFromClass([x class])];
+    NBLogLine([@"MEDIAINFO window children: " stringByAppendingString:top]);
+    NSMutableDictionary<NSString *, NSNumber *> *names = [NSMutableDictionary dictionary];
+    UILabel *lab = nil;
+    NBMediaNames(host.window, 0, names, &lab);
+    NBLogLine([NSString stringWithFormat:@"MEDIAINFO keyword classes: %@", names]);
+    if (lab) {
+        NSMutableString *c = [NSMutableString string];
+        BOOL inHost = NO;
+        for (UIView *x = lab; x; x = x.superview) {
+            [c appendFormat:@"%@[%.0fx%.0f a%.1f%@] < ", NSStringFromClass([x class]), x.bounds.size.width, x.bounds.size.height, x.alpha, x.hidden ? @" hid" : @""];
+            if (x == host) inHost = YES;
+        }
+        NBLogLine([NSString stringWithFormat:@"MEDIAINFO title label found inHost=%d chain: %@", inHost, c]);
+    } else {
+        NBLogLine(@"MEDIAINFO title label NOT found in the cover sheet window");
+    }
+    NBLogLine([NSString stringWithFormat:@"MEDIAINFO hiddenMedia=%lu hideStockPlayer=%d", (unsigned long)gHiddenMedia.count, [NBSettings shared].hideStockPlayer]);
+    NSMutableString *cls = [NSMutableString string];
+    for (NSString *c in @[@"CSMediaControlsViewController", @"MRUCoverSheetViewController", @"MRUNowPlayingView", @"CSAdjunctListView", @"CSQuickActionsView", @"MTMaterialView"]) {
+        [cls appendFormat:@"%@=%d ", c, NSClassFromString(c) != nil];
+    }
+    NBLogLine([@"MEDIAINFO classes: " stringByAppendingString:cls]);
+}
+
 // Only public values: no view trees, no private selectors.
 static void NBLogState(CGFloat p) {
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
@@ -476,8 +551,12 @@ static void NBLogState(CGFloat p) {
     UIView *q = gQuick;
     CGFloat qa = (q && q.window) ? NBEffectiveAlpha(q) : -1;
     CGFloat ha = host ? NBEffectiveAlpha(host) : -1;
-    NSString *st = [NSString stringWithFormat:@"locked=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu",
-        NBIsLocked(), gBar.hidden, round(gBar.transform.ty / 20) * 20, round(p * 10) / 10, round(o.y / 10) * 10,
+    CGRect sr = host.window ? [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace] : CGRectZero;
+    UIWindow *hw = host.window;
+    NSString *st = [NSString stringWithFormat:@"locked=%d session=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f scrY=%.0f scrScale=%.2f winY=%.0f winA=%.1f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu",
+        NBRawLocked(), gSessionLocked, gBar.hidden, round(gBar.transform.ty / 20) * 20, round(p * 10) / 10, round(o.y / 10) * 10,
+        round(sr.origin.y / 10) * 10, round((host.bounds.size.height > 1 ? sr.size.height / host.bounds.size.height : 1) * 50) / 50,
+        hw ? round(hw.frame.origin.y / 10) * 10 : 0, hw ? round(hw.alpha * 10) / 10 : -1,
         round(ha * 10) / 10, round(qa * 10) / 10, gQuickSeenFull, gEditorCached, gReason ?: @"-",
         gKeyboardUp, gPasscodeCached, [[NBDataSource shared] hasMedia], (unsigned long)gHiddenMedia.count];
     if ([st isEqualToString:gLastState]) return;
@@ -494,8 +573,16 @@ static void NBLogState(CGFloat p) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    if (!gCoverVisible) {
+        gCoverVisible = YES;
+        gSessionLocked = NBRawLocked();
+        NBLogLine([NSString stringWithFormat:@"EVENT session start locked=%d", gSessionLocked]);
+    }
     gQuickSeenFull = NO;
     NBLogLine(@"EVENT coverSheet willAppear");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gCoverVisible && [[NBDataSource shared] hasMedia]) NBLogMediaInfo();
+    });
     gKeyboardUp = NO;   // a keyboard that was up when the lock screen went away must not stick
     gBaselineUntil = CFAbsoluteTimeGetCurrent() + 1.2;   // learn the resting scroll positions
     NBEnsureBar(self);
@@ -532,6 +619,8 @@ static void NBLogState(CGFloat p) {
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     NBLogLine(@"EVENT coverSheet didDisappear");
+    gCoverVisible = NO;
+    gSessionLocked = NO;
     [gBar setActive:NO];
 }
 

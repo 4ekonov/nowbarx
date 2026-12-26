@@ -10,6 +10,8 @@
 UIVisualEffect *NBStockEffect = nil;
 
 #define NBD(x) ((x) * [NBSettings shared].animScale)
+// Expanding / collapsing the capsule has its own fixed speed (x0.9), not affected by the slowdown slider.
+#define NBX(x) ((x) * 0.9)
 
 static NSString *NBFmt(NSTimeInterval s) {
     NSInteger t = MAX(0, (NSInteger)s);
@@ -1189,7 +1191,7 @@ static UIColor *NBAccent(void) {
     };
     _btnL.hidden = !showL;
     _btnR.hidden = !showR;
-    if (animated) [UIView animateWithDuration:NBD(0.25) animations:apply]; else apply();
+    if (animated) [UIView animateWithDuration:NBX(0.25) animations:apply]; else apply();
 }
 
 #pragma mark Data
@@ -1358,11 +1360,11 @@ static UIColor *NBAccent(void) {
     };
 
     if (animated) {
-        [UIView animateWithDuration:NBD(0.6) delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.7
+        [UIView animateWithDuration:NBX(0.6) delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.7
                             options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
                          animations:frames completion:nil];
-        [UIView animateWithDuration:NBD(expandedMode ? 0.28 : 0.2)
-                              delay:NBD(expandedMode ? 0.08 : 0)
+        [UIView animateWithDuration:NBX(expandedMode ? 0.28 : 0.2)
+                              delay:NBX(expandedMode ? 0.08 : 0)
                             options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
                          animations:fades completion:nil];
     } else {
