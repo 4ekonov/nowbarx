@@ -43,15 +43,22 @@ static BOOL NBRawLocked(void) {
 // With Face ID the phone counts as unlocked while the lock screen is still shown, so "locked" is decided once,
 // when the cover sheet appears, and kept until it goes away. A curtain pulled over the home screen or an app
 // appears while the phone is already unlocked, so the bar stays away for that whole session.
+static CGFloat NBEffectiveAlpha(UIView *v);
+static BOOL gRealLock;   // this cover-sheet session is a genuine lock screen (stock flashlight/camera buttons were shown)
+
+// The notification curtain pulled over the home screen has no flashlight / camera buttons, the real lock screen has:
+// that is what tells them apart (events and isUILocked fire in both). Once the cover sheet is gone, nothing
+// brings the bar back until the next session shows the stock buttons again.
 static BOOL NBIsLocked(void) {
-    if (gParked) {
-        return NO;   // only the real "device locked" notification (lockcomplete) brings the bar back
-    }
-    if (!gSessionLocked && NBRawLocked()) {   // locked later than the cover sheet appeared
+    if (!gCoverVisible) return NO;
+    UIView *q = gQuick;
+    if (!gRealLock && q && q.window && NBEffectiveAlpha(q) >= 0.95) {
+        gRealLock = YES;
+        gParked = NO;
         gSessionLocked = YES;
-        NBLogLine(@"EVENT session upgraded: phone is locked");
+        NBLogLine(@"EVENT real lock screen confirmed");
     }
-    if (!gSessionLocked) return NO;
+    if (!gRealLock) return NO;
     UIView *h = gHost;
     if (!h || !h.window || h.window.hidden) return NO;
     for (UIView *x = h; x; x = x.superview) {
@@ -587,12 +594,12 @@ static void NBLogState(CGFloat p) {
     CGFloat ha = host ? NBEffectiveAlpha(host) : -1;
     CGRect sr = host.window ? [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace] : CGRectZero;
     UIWindow *hw = host.window;
-    NSString *st = [NSString stringWithFormat:@"locked=%d session=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f scrY=%.0f scrScale=%.2f winY=%.0f winA=%.1f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu parked=%d tx=%.0f",
+    NSString *st = [NSString stringWithFormat:@"locked=%d session=%d barHidden=%d barTy=%.0f p=%.1f hostY=%.0f scrY=%.0f scrScale=%.2f winY=%.0f winA=%.1f hostA=%.1f quickA=%.1f seenFull=%d editor=%d reason=%@ kb=%d pass=%d media=%d hiddenMedia=%lu parked=%d real=%d tx=%.0f",
         NBRawLocked(), gSessionLocked, gBar.hidden, round(gBar.transform.ty / 20) * 20, round(p * 10) / 10, round(o.y / 10) * 10,
         round(sr.origin.y / 10) * 10, round((host.bounds.size.height > 1 ? sr.size.height / host.bounds.size.height : 1) * 50) / 50,
         hw ? round(hw.frame.origin.y / 10) * 10 : 0, hw ? round(hw.alpha * 10) / 10 : -1,
         round(ha * 10) / 10, round(qa * 10) / 10, gQuickSeenFull, gEditorCached, gReason ?: @"-",
-        gKeyboardUp, gPasscodeCached, [[NBDataSource shared] hasMedia], (unsigned long)gHiddenMedia.count, gParked, gBar.transform.tx];
+        gKeyboardUp, gPasscodeCached, [[NBDataSource shared] hasMedia], (unsigned long)gHiddenMedia.count, gParked, gRealLock, gBar.transform.tx];
     if ([st isEqualToString:gLastState]) return;
     gLastState = st;
     NBLogLine(st);
@@ -609,6 +616,7 @@ static void NBLogState(CGFloat p) {
     %orig;
     if (!gCoverVisible) {
         gCoverVisible = YES;
+        gRealLock = NO;
         gSessionLocked = NBRawLocked();
         NBLogLine([NSString stringWithFormat:@"EVENT session start locked=%d", gSessionLocked]);
     }
@@ -655,10 +663,9 @@ static void NBLogState(CGFloat p) {
     NBLogLine(@"EVENT coverSheet didDisappear");
     gCoverVisible = NO;
     gSessionLocked = NO;
-    if (!NBRawLocked()) {   // unlocked and gone: no curtain, notification panel or app switcher may bring the bar back
-        gParked = YES;
-        NBLogLine(@"EVENT parked");
-    }
+    gRealLock = NO;
+    gParked = YES;
+    NBLogLine(@"EVENT parked");
     [gBar setActive:NO];
 }
 

@@ -1,6 +1,6 @@
 Package: com.nowbarx.tweak
 Name: NowBarX
-Version: 0.13.2
+Version: 0.13.3
 Architecture: iphoneos-arm
 Description: ColorOS-style Now Bar for the iOS lock screen with side buttons, status cards, timer and player
 Maintainer: you
