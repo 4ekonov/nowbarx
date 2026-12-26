@@ -21,7 +21,6 @@ static __weak UIView *gHost;
 static __weak UIView *gQuick;   // the stock flashlight / camera buttons container
 static NSHashTable<UIView *> *gHiddenMedia;
 static NSHashTable<UIView *> *gHiddenHint;
-static int gDumpCount;
 
 static BOOL NBShouldHideBar(void);
 
@@ -446,6 +445,31 @@ static void NBLogCurtain(void) {
 }
 
 // Looks for any NowBarX view that is visible while it should not be (home screen, apps): names its superview chain.
+// Layer tree by class names only (no text): shows things that are not views, e.g. snapshots and replicas.
+static void NBLayerNames(CALayer *l, int depth, NSMutableString *out, int *budget) {
+    if (!l || depth > 8 || (*budget)-- <= 0 || out.length > 12000) return;
+    if (l.hidden || l.opacity < 0.01) return;
+    id d = l.delegate;
+    [out appendFormat:@"%@%@ (%@) o=%.1f %.0fx%.0f@%.0f,%.0f%@%@\n",
+        [@"" stringByPaddingToLength:(NSUInteger)depth * 2 withString:@" " startingAtIndex:0],
+        NSStringFromClass([l class]), d ? NSStringFromClass([d class]) : @"-", l.opacity,
+        l.bounds.size.width, l.bounds.size.height, l.position.x, l.position.y,
+        l.contents ? @" CONTENTS" : @"", (d && d == (id)gBar) ? @"  <== NOWBAR" : @""];
+    for (CALayer *s in l.sublayers) NBLayerNames(s, depth + 1, out, budget);
+}
+
+static void NBLogScene(NSString *tag) {
+    NSMutableString *out = [NSMutableString stringWithFormat:@"SCENE %@ bar: hidden=%d alpha=%.1f tx=%.0f window=%d parked=%d real=%d cover=%d\n",
+        tag, gBar.hidden, gBar.alpha, gBar.transform.tx, gBar.window != nil, gParked, gRealLock, gCoverVisible];
+    int budget = 900;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden || w.alpha < 0.01) continue;
+        [out appendFormat:@"WINDOW %@ lvl=%.0f a=%.1f\n", NSStringFromClass([w class]), w.windowLevel, w.alpha];
+        NBLayerNames(w.layer, 1, out, &budget);
+    }
+    NBLogLine(out);
+}
+
 static NSString *gLastZombie;
 static void NBZombieWalk(UIView *v, NSString *chain, BOOL ok, NSMutableString *found, int *budget) {
     if (!v || (*budget)-- <= 0) return;
@@ -470,6 +494,7 @@ static void NBZombieScan(void) {
     if (found.length && ![found isEqualToString:gLastZombie]) {
         gLastZombie = [found copy];
         NBLogLine([@"ZOMBIE nowbar visible outside the lock screen:\n" stringByAppendingString:found]);
+        NBLogScene(@"zombie");
         gBar.hidden = YES;
         gBar.transform = CGAffineTransformMakeTranslation(-4000, 0);
     } else if (!found.length) gLastZombie = nil;
@@ -613,7 +638,10 @@ static void NBLogState(CGFloat p) {
     NBLogLine(@"EVENT coverSheet willAppear");
     if (gParked) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (gCoverVisible && gParked) NBLogCurtain();
+            if (gCoverVisible && gParked) { NBLogCurtain(); NBLogScene(@"curtain 0.7s"); }
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (gCoverVisible && gParked) NBLogScene(@"curtain 2s");
         });
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -654,6 +682,11 @@ static void NBLogState(CGFloat p) {
     gRealLock = NO;
     gParked = YES;
     NBLogLine(@"EVENT parked");
+    for (NSNumber *dly in @[@0.3, @1.5]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([dly doubleValue] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            NBLogScene([NSString stringWithFormat:@"after unlock +%.1fs", [dly doubleValue]]);
+        });
+    }
     [gBar setActive:NO];
 }
 
