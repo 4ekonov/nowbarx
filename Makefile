@@ -9,7 +9,7 @@ TWEAK_NAME = NowBarX
 
 NowBarX_FILES = Tweak.x NBSettings.m NBDataSource.m NBAmbient.m NBActions.m NBBarView.m
 NowBarX_FRAMEWORKS = UIKit QuartzCore AVFoundation
-NowBarX_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+NowBarX_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
