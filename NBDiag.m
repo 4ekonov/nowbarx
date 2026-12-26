@@ -3,7 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <sys/utsname.h>
 
-#define NB_VERSION @"0.11.0"
+#define NB_VERSION @"0.11.2"
 
 NSString *const NBDiagPath = @"/var/mobile/Library/Preferences/com.nowbarx.diag.txt";
 
@@ -11,6 +11,8 @@ static dispatch_queue_t gQ;
 static NSMutableString *gBuf;
 static BOOL gFlushScheduled;
 static void (^gManual)(void);
+static BOOL gDisabledByCrash;
+static NSString *const kRiskyPath = @"/var/mobile/Library/Preferences/com.nowbarx.diag.risky";
 
 static void NBDiagFlushLocked(void) {   // on gQ
     NSString *chunk;
@@ -44,6 +46,8 @@ static void NBDiagDarwin(CFNotificationCenterRef c, void *o, CFStringRef name, c
             dispatch_async(gQ, ^{
                 @synchronized (gBuf) { [gBuf setString:@""]; }
                 [[NSFileManager defaultManager] removeItemAtPath:NBDiagPath error:nil];
+                [[NSFileManager defaultManager] removeItemAtPath:kRiskyPath error:nil];
+                gDisabledByCrash = NO;
             });
         } else {
             if (gManual) gManual();
@@ -54,13 +58,17 @@ static void NBDiagDarwin(CFNotificationCenterRef c, void *o, CFStringRef name, c
 
 @implementation NBDiag
 
-+ (BOOL)enabled { return [NBSettings shared].diagEnabled; }
++ (BOOL)enabled { return !gDisabledByCrash && [NBSettings shared].diagEnabled; }
+
++ (void)beginRisky { [@"1" writeToFile:kRiskyPath atomically:NO encoding:NSUTF8StringEncoding error:nil]; }
++ (void)endRisky { [[NSFileManager defaultManager] removeItemAtPath:kRiskyPath error:nil]; }
 
 + (void)setManualHandler:(void (^)(void))handler { gManual = [handler copy]; }
 
 + (void)start {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        if ([[NSFileManager defaultManager] fileExistsAtPath:kRiskyPath]) gDisabledByCrash = YES;   // the last snapshot crashed
         gQ = dispatch_queue_create("nowbarx.diag", DISPATCH_QUEUE_SERIAL);
         gBuf = [NSMutableString string];
         CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
@@ -74,7 +82,7 @@ static void NBDiagDarwin(CFNotificationCenterRef c, void *o, CFStringRef name, c
     struct utsname u;
     uname(&u);
     NSMutableString *h = [NSMutableString string];
-    [h appendFormat:@"\n######## NowBarX %@ started %@\n", NB_VERSION, [NSDate date]];
+    [h appendFormat:@"\n######## NowBarX %@ started %@%@\n", NB_VERSION, [NSDate date], gDisabledByCrash ? @"  (snapshots OFF: the previous one crashed)" : @""];
     [h appendFormat:@"device=%s ios=%@ screen=%@ scale=%.0f\n", u.machine, [UIDevice currentDevice].systemVersion,
         NSStringFromCGSize([UIScreen mainScreen].bounds.size), [UIScreen mainScreen].scale];
     NSMutableArray *have = [NSMutableArray array], *missing = [NSMutableArray array];

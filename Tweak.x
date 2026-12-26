@@ -448,42 +448,6 @@ static NSString *gLastState, *gLastSig;
 static CFAbsoluteTime gLastSample, gLastSigCheck;
 static BOOL gSwipeSnap, gAnomalyLogged;
 
-static NSString *NBDText(UIView *v, BOOL redact) {
-    NSString *t = NBViewText(v);
-    if (!t.length) return nil;
-    if (redact) return [NSString stringWithFormat:@"<%lu chars>", (unsigned long)t.length];   // notification text stays private
-    if (t.length > 40) t = [[t substringToIndex:40] stringByAppendingString:@"…"];
-    return [NSString stringWithFormat:@"\"%@\"", t];
-}
-
-static void NBDiagTree(UIView *v, int depth, int maxDepth, BOOL redact, NSMutableString *out, int *lines) {
-    if (*lines > 1800) return;
-    (*lines)++;
-    NSString *n = NSStringFromClass([v class]);
-    if (v == gBar) { [out appendFormat:@"%*s[NBBarView skipped]\n", depth * 2, ""]; return; }
-    BOOL red = redact || [n containsString:@"Notification"];
-    NSString *txt = NBDText(v, red);
-    [out appendFormat:@"%*s%@ f=%@ a=%.2f%@%@%@%@\n", depth * 2, "", n, NSStringFromCGRect(v.frame), v.alpha,
-        v.hidden ? @" HIDDEN" : @"",
-        CGAffineTransformIsIdentity(v.transform) ? @"" : [@" t=" stringByAppendingString:NSStringFromCGAffineTransform(v.transform)],
-        v.userInteractionEnabled ? @"" : @" noUI",
-        txt ? [@" " stringByAppendingString:txt] : @""];
-    if (depth >= maxDepth) {
-        if (v.subviews.count) [out appendFormat:@"%*s... %lu subviews\n", depth * 2 + 2, "", (unsigned long)v.subviews.count];
-        return;
-    }
-    for (UIView *s in v.subviews) NBDiagTree(s, depth + 1, maxDepth, red, out, lines);
-}
-
-static NSArray<UIWindow *> *NBDiagWindows(void) {
-    NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
-    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-        if ([sc isKindOfClass:[UIWindowScene class]]) [wins addObjectsFromArray:((UIWindowScene *)sc).windows];
-    }
-    for (UIWindow *w in [UIApplication sharedApplication].windows) if (![wins containsObject:w]) [wins addObject:w];
-    return wins;
-}
-
 static NSString *NBDiagStateString(CGFloat p) {
     UIView *host = gHost;
     CGPoint o = CGPointZero;
@@ -502,12 +466,6 @@ static NSString *NBDiagStateString(CGFloat p) {
 
 static NSString *NBDiagWindowSig(void) {
     NSMutableString *s = [NSMutableString string];
-    for (UIWindow *w in NBDiagWindows()) {
-        if (w.hidden || w.alpha < 0.05) continue;
-        [s appendFormat:@"%@/%.0f/%@:", NSStringFromClass([w class]), w.windowLevel, NSStringFromClass([w.rootViewController class])];
-        for (UIView *x in w.subviews) [s appendFormat:@"%@,", NSStringFromClass([x class])];
-        [s appendString:@";"];
-    }
     UIViewController *c = gCover;
     if (c) {
         if (c.presentedViewController) [s appendFormat:@"PRESENTED=%@;", NSStringFromClass([c.presentedViewController class])];
@@ -516,8 +474,18 @@ static NSString *NBDiagWindowSig(void) {
     return s;
 }
 
+static void NBDiagSnapshotUnsafe(NSString *why, BOOL force);
+
+// A crash inside a snapshot leaves a marker file; the next start then switches the diagnostics off for good
+// (until the log is cleared), so SpringBoard can never get stuck in safe mode because of them.
 static void NBDiagSnapshot(NSString *why, BOOL force) {
     if (![NBDiag enabled]) return;
+    [NBDiag beginRisky];
+    @try { NBDiagSnapshotUnsafe(why, force); } @catch (NSException *e) { [NBDiag log:[@"snapshot exception: " stringByAppendingString:e.reason ?: @"?"]]; }
+    [NBDiag endRisky];
+}
+
+static void NBDiagSnapshotUnsafe(NSString *why, BOOL force) {
     int lim = 5;
     NSNumber *c = gSnapCounts[why];
     if (!force && (c.intValue >= lim || gSnapTotal >= 80)) return;
@@ -532,19 +500,6 @@ static void NBDiagSnapshot(NSString *why, BOOL force) {
     }
     NBItem *m = [[NBDataSource shared] mediaItem];
     if (m) [out appendFormat:@"media title=\"%@\" artist=\"%@\" playing=%d\n", m.title, m.subtitle, m.playing];
-    UIWindow *hw = gHost.window;
-    for (UIWindow *w in NBDiagWindows()) {
-        [out appendFormat:@"-- WINDOW %@ level=%.0f hidden=%d alpha=%.2f frame=%@ rootVC=%@%@\n", NSStringFromClass([w class]), w.windowLevel,
-            w.hidden, w.alpha, NSStringFromCGRect(w.frame), NSStringFromClass([w.rootViewController class]), w == hw ? @" (cover sheet window)" : @""];
-        if (w.hidden) continue;
-        int lines = 0;
-        NBDiagTree(w, 1, w == hw ? 3 : 6, NO, out, &lines);
-    }
-    if (gHost) {
-        [out appendString:@"-- COVER SHEET TREE\n"];
-        int lines = 0;
-        NBDiagTree(gHost, 0, 18, NO, out, &lines);
-    }
     [NBDiag log:out];
 }
 
