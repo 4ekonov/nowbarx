@@ -41,6 +41,7 @@ static BOOL NBRawLocked(void) {
 // when the cover sheet appears, and kept until it goes away. A curtain pulled over the home screen or an app
 // appears while the phone is already unlocked, so the bar stays away for that whole session.
 static BOOL NBIsLocked(void) {
+    if (!gSessionLocked && NBRawLocked()) gSessionLocked = YES;   // locked later than the cover sheet appeared
     if (!gSessionLocked) return NO;
     UIView *h = gHost;
     if (!h || !h.window || h.window.hidden) return NO;
@@ -202,6 +203,18 @@ static void NBUpdateStock(void) {
         NBScan(host, host, hideMedia, hideHint, 0);
         UIWindow *w = host.window;
         if (w && hideMedia && !gHiddenMedia.count) NBScan(w, host, YES, NO, 0);   // the player may sit beside the host view
+        if (hideMedia && !gHiddenMedia.count) {   // ... or in a window of its own next to the cover sheet
+            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+                for (UIWindow *ow in ((UIWindowScene *)sc).windows) {
+                    if (ow == w || ow.hidden) continue;
+                    NSString *wn = NSStringFromClass([ow class]);
+                    if ([wn containsString:@"CoverSheet"] || [wn containsString:@"Dashboard"] || [wn containsString:@"LockScreen"] || [wn containsString:@"Poster"] || ow.windowLevel == w.windowLevel) {
+                        NBScan(ow, host, YES, NO, 0);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -366,6 +379,7 @@ static BOOL NBEditorVisible(void) {
     return found;
 }
 
+static CGFloat gRestY, gRestScale = 1;
 static BOOL gQuickSeenFull;   // the stock buttons were fully visible at some point of this lock session
 
 // 0...1: how far the lock screen has been pulled away from its resting state. Driven by the system itself
@@ -373,22 +387,28 @@ static BOOL gQuickSeenFull;   // the stock buttons were fully visible at some po
 static CGFloat NBSlideProgress(void) {
     UIView *host = gHost;
     if (!host || !host.window) return 0;
-    if (CFAbsoluteTimeGetCurrent() < gBaselineUntil) return 0;   // the wake-up animation must not move the bar
+    if (CFAbsoluteTimeGetCurrent() < gBaselineUntil) {   // the wake-up animation must not move the bar; learn the resting geometry
+        CGRect r0 = [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
+        gRestY = r0.origin.y;
+        gRestScale = host.bounds.size.height > 1 ? r0.size.height / host.bounds.size.height : 1;
+        return 0;
+    }
     CGFloat p = 0;
     CALayer *pl = host.layer.presentationLayer ?: host.layer;
     CGPoint o = [pl convertPoint:CGPointZero toLayer:host.window.layer];
     if (o.y < -2) p = MAX(p, MIN(1, -o.y / 140.0));
     CGRect sr = [host convertRect:host.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];   // all ancestors included
-    if (sr.origin.y < -2) p = MAX(p, MIN(1, -sr.origin.y / 140.0));
     CGFloat sc = host.bounds.size.height > 1 ? sr.size.height / host.bounds.size.height : 1;
-    if (sc < 0.985) p = MAX(p, MIN(1, (1 - sc) / 0.12));
+    CGFloat dyUp = gRestY - sr.origin.y;          // pulled up compared with the resting position
+    if (dyUp > 2) p = MAX(p, MIN(1, dyUp / 140.0));
+    if (gRestScale - sc > 0.015) p = MAX(p, MIN(1, (gRestScale - sc) / 0.12));
     CGFloat ha = NBEffectiveAlpha(host);
     if (ha < 0.98) p = MAX(p, MIN(1, (1 - ha) / 0.8));
     UIView *q = gQuick;
     if (q && q.window) {
         CGFloat qa = NBEffectiveAlpha(q);
         if (qa >= 0.95) gQuickSeenFull = YES;
-        else p = MAX(p, MIN(1, (1 - qa) / 0.8));
+        else if (gQuickSeenFull) p = MAX(p, MIN(1, (1 - qa) / 0.8));
     }
     return p;
 }
