@@ -163,3 +163,6 @@ Samsung-style Now Bar for the iOS lock screen. Rootless (Dopamine), iOS 15–17.
 
 ## v0.13.11
 - Шторка в первые секунды после разблокировки: если cover sheet возвращается, пока прошлый ещё уходит (willDisappear без didDisappear), а телефон уже разблокирован (isUILocked=0) — это шторка, капсула паркуется сразу, не дожидаясь didDisappear (который приходит через 0,5–2 с).
+
+## v0.13.12
+- Пока капсула раскрыта (управление музыкой и т.п.), экран не гаснет: каждые 3 с сбрасывается таймер простоя SpringBoard (SBBacklightController / SBIdleTimerGlobalCoordinator, каждый селектор проверяется перед вызовом).

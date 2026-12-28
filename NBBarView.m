@@ -1,3 +1,4 @@
+#import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
 #import "NBBarView.h"
 #import "NBDataSource.h"
@@ -885,6 +886,7 @@ static UIColor *NBAccent(void) {
     NSArray<NBItem *> *_items;
     NSInteger _index;
     BOOL _isExpanded;
+    NSTimer *_awakeTimer;
     BOOL _suppressed;
     BOOL _active;               // the cover sheet is on screen
     CGFloat _slideP;            // current follow-the-finger slide, 0...1
@@ -1085,6 +1087,7 @@ static UIColor *NBAccent(void) {
 
 - (void)setActive:(BOOL)active {
     _active = active;
+    if (!active) { [_awakeTimer invalidate]; _awakeTimer = nil; } else [self updateKeepAwake];
     _slideP = 0;
     [[NBDataSource shared] setPolling:active];
     [_tick invalidate];
@@ -1379,10 +1382,41 @@ static UIColor *NBAccent(void) {
 
 #pragma mark Expand / cycle
 
+// While the capsule is expanded (music controls etc.) the screen must not dim or lock: keep resetting
+// SpringBoard's idle timers. Every selector is checked first, so a missing one is simply skipped.
+static void NBPokeIdleTimer(void) {
+    Class bc = NSClassFromString(@"SBBacklightController");
+    SEL sh = NSSelectorFromString(@"sharedInstance");
+    if (bc && [(id)bc respondsToSelector:sh]) {
+        id m = ((id (*)(id, SEL))objc_msgSend)((id)bc, sh);
+        for (NSString *n in @[@"resetLockScreenIdleTimer", @"resetIdleTimer", @"_resetLockScreenIdleTimer"]) {
+            SEL s = NSSelectorFromString(n);
+            if ([m respondsToSelector:s]) { ((void (*)(id, SEL))objc_msgSend)(m, s); break; }
+        }
+    }
+    Class gc = NSClassFromString(@"SBIdleTimerGlobalCoordinator");
+    if (gc && [(id)gc respondsToSelector:sh]) {
+        id g = ((id (*)(id, SEL))objc_msgSend)((id)gc, sh);
+        SEL s = NSSelectorFromString(@"resetIdleTimer");
+        if ([g respondsToSelector:s]) ((void (*)(id, SEL))objc_msgSend)(g, s);
+    }
+}
+
+- (void)updateKeepAwake {
+    if (_isExpanded && !_awakeTimer) {
+        NBPokeIdleTimer();
+        _awakeTimer = [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *t) { NBPokeIdleTimer(); }];
+    } else if (!_isExpanded && _awakeTimer) {
+        [_awakeTimer invalidate];
+        _awakeTimer = nil;
+    }
+}
+
 - (void)setExpanded:(BOOL)expanded {
     if (!_items.count) expanded = NO;
     if (expanded == _isExpanded) return;
     _isExpanded = expanded;
+    [self updateKeepAwake];
     if (expanded && [NBSettings shared].haptics) [_haptic impactOccurred];
     [self layoutLockButtonsAnimated:YES];
     [self layoutStackAnimated:YES];
